@@ -149,6 +149,11 @@ impl App {
                 let id = id(&body, "id")?.to_owned();
                 let profile = clean("profiles", body["profile"].clone())?;
                 let (cols, rows) = size(&body)?;
+                let show_ipv4 = match body.get("showIpv4") {
+                    None => false,
+                    Some(Value::Bool(value)) if profile["kind"] == "local" => *value,
+                    _ => bail!("로컬 PowerShell에서만 IPv4를 표시할 수 있습니다."),
+                };
                 let credentials = body["credentials"].clone();
                 ensure!(
                     credentials.is_object()
@@ -176,6 +181,7 @@ impl App {
                     credentials,
                     cols,
                     rows,
+                    show_ipv4,
                     rx,
                     reply,
                 ));

@@ -76,7 +76,7 @@ export interface Api {
   saveProfile(profile: Profile): Promise<Profile[]>;
   deleteProfile(id: string): Promise<Profile[]>;
   ports(): Promise<PortInfo[]>;
-  connect(id: string, profile: Profile, credentials: Credentials, cols: number, rows: number): Promise<void>;
+  connect(id: string, profile: Profile, credentials: Credentials, cols: number, rows: number, showIpv4?: boolean): Promise<void>;
   disconnect(id: string): Promise<void>;
   write(id: string, bytes: Uint8Array): Promise<void>;
   resize(id: string, cols: number, rows: number): Promise<void>;

@@ -35,6 +35,8 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal((await result(rejectedSend)).accepted, false);
     assert.ok(!(await page.evaluate(() => window.__received)).includes('DALBEAR_MCP_DENIED'));
     const sent = request('send_text', { target: label, value: 'DALBEAR_MCP_SEND_OK', eol: 'cr' });
+    const sendId = await card.getAttribute('data-request-id');
+    assert.equal(await page.evaluate(id => window.terminal.ai.claim(id, true), sendId), false);
     await card.getByRole('button', { name: '승인하고 전송' }).click();
     assert.equal((await result(sent)).accepted, true);
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_MCP_SEND_OK\r'));
@@ -47,13 +49,31 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(await page.locator('#ai-selection').inputValue(), /DALBEAR_MCP_SEND_OK/);
     await page.locator('#ai-share').click(); await page.locator('#ai-shared').waitFor();
     assert.match((await result(call('read_shared_output'))).text, /DALBEAR_MCP_SEND_OK/);
-    const pending = request('show_settings'); await card.waitFor();
+    const pending = request('set_theme', { value: before }); await card.waitFor();
     await page.screenshot({ path: path.join(screenshots, 'ai-workspace.png') });
     await card.getByRole('button', { name: '거절' }).click(); await pending;
     await page.locator('#ai-clear').click(); await page.locator('#ai-shared').waitFor({ state: 'hidden' });
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
+
+    assert.equal((await result(request('home'))).accepted, true);
+    await page.locator('#empty').waitFor();
+    assert.equal((await result(request('switch_tab', { target: label }))).accepted, true);
+    assert.equal(await page.locator('#empty').isVisible(), false);
+    assert.equal((await request('show_local_ipv4', { value: 'unexpected' })).isError, true);
+    const ipv4Tab = page.locator('.tab').filter({ hasText: '로컬 IPv4' });
+    assert.equal(await ipv4Tab.count(), 0);
+    assert.equal((await result(request('show_local_ipv4'))).accepted, true);
+    const ipv4Rows = page.locator('.session-pane:not([hidden]) .xterm-rows');
+    await ipv4Rows.getByText('Local IPv4', { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const text = document.querySelector('.session-pane:not([hidden]) .xterm-rows')?.textContent ?? '';
+      return /\b(?:\d{1,3}\.){3}\d{1,3}\b|No active interface with an IPv4 default gateway/.test(text);
+    });
+    assert.equal(await card.count(), 0);
+    assert.match(await page.locator('#ai-history').innerText(), /즉시 실행 · 로컬 IPv4 확인/);
+    await ipv4Tab.getByRole('button', { name: /닫기/ }).click();
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
-    assert.equal((await call('read_shared_output')).isError, true);
+    assert.equal((await request('show_local_ipv4')).isError, true);
     await page.locator('#ai-close').click();
   } finally { await client.close(); }
 }

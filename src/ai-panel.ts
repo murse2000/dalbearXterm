@@ -4,6 +4,7 @@ export interface AiRequest {
   target: string;
   value: string;
   eol: 'cr' | 'lf' | 'crlf' | 'none';
+  immediate: boolean;
   expires: number;
 }
 
@@ -12,7 +13,7 @@ export interface AiApi {
   status(): Promise<AiStatus>;
   enable(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
-  claim(id: string): Promise<boolean>;
+  claim(id: string, immediate: boolean): Promise<boolean>;
   resolve(id: string, accepted: boolean, message: string): Promise<AiStatus>;
   onRequest(listener: (request: AiRequest | { id: string }) => void): void;
 }
@@ -21,6 +22,7 @@ export const aiLabels: Record<string, string> = {
   home: '홈 열기', switch_tab: '탭 이동', search: '터미널 검색', set_theme: '테마 변경',
   open_session: '저장된 세션 열기', new_ssh: 'SSH 연결 설정 열기', new_serial: '시리얼 연결 설정 열기',
   new_local: '로컬 터미널 열기', disconnect: '연결 종료', send_text: '터미널에 송신',
+  show_local_ipv4: '로컬 IPv4 확인',
   connect_saved: '저장된 세션에 연결',
   show_sftp: 'SFTP 파일 목록 열기', show_settings: '터미널 설정 열기', toggle_split: '화면 분할 전환',
   show_palette: '명령 팔레트 열기', show_home_settings: '홈 꾸미기 열기', toggle_sidebar: '세션 패널 전환',
@@ -53,7 +55,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     enabled = answer.enabled;
     command = answer.command;
     power.textContent = enabled ? 'MCP 끄기' : 'MCP 켜기';
-    status.textContent = enabled ? 'MCP 연결 허용 중' : 'MCP 꺼짐';
+    status.textContent = enabled ? 'MCP 연결 허용 중 · 화면 조작과 로컬 IP 조회 즉시 실행' : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
   }
@@ -108,19 +110,18 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';
     const accept = document.createElement('button'); accept.textContent = send ? '승인하고 전송' : '승인';
-    actions.append(reject, accept); card.append(heading, detail, actions); requests.append(card); cards.set(request.id, card);
-    toggle.textContent = `AI (${cards.size})`;
+    card.append(heading, detail);
     const respond = async (approved: boolean) => {
       accept.disabled = reject.disabled = true;
       try {
         if (!approved) { await api.resolve(request.id, false, '사용자가 요청을 거절했습니다.'); return; }
-        if (Date.now() >= request.expires || !await api.claim(request.id)) throw new Error('요청이 만료되었습니다.');
+        if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) throw new Error('요청이 만료되었습니다.');
         try {
           const message = await prepared.execute();
-          if (send && enabled) {
+          if ((send || request.immediate) && enabled) {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove();
-            completed.querySelector('strong')!.textContent = message;
+            completed.querySelector('strong')!.textContent = request.immediate ? `즉시 실행 · ${heading.textContent}` : message;
             history.prepend(completed);
             if (history.children.length > 6) history.lastElementChild?.remove();
           }
@@ -129,6 +130,9 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
         catch (error) { await api.resolve(request.id, false, (error as Error).message); throw error; }
       } finally { remove(request.id); }
     };
+    if (request.immediate) { void run(() => respond(true)); return; }
+    actions.append(reject, accept); card.append(actions); requests.append(card); cards.set(request.id, card);
+    toggle.textContent = `AI (${cards.size})`;
     accept.onclick = () => { void run(() => respond(true)); };
     reject.onclick = () => { void run(() => respond(false)); };
   });

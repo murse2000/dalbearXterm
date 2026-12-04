@@ -197,6 +197,7 @@ pub async fn run(
     credentials: Value,
     cols: u16,
     rows: u16,
+    show_ipv4: bool,
     rx: mpsc::Receiver<Request>,
     ready: oneshot::Sender<Result<()>>,
 ) {
@@ -222,7 +223,7 @@ pub async fn run(
                 .await
                 .unwrap_or_else(|error| Err(error.into()))
         }
-        _ => local(&session, cols, rows, rx, &mut ready).await,
+        _ => local(&session, cols, rows, show_ipv4, rx, &mut ready).await,
     };
     session.connected.store(false, Relaxed);
     session.stop.cancel();
@@ -533,6 +534,7 @@ async fn local(
     session: &Session,
     cols: u16,
     rows: u16,
+    show_ipv4: bool,
     mut rx: mpsc::Receiver<Request>,
     ready: &mut Option<oneshot::Sender<Result<()>>>,
 ) -> Result<()> {
@@ -545,6 +547,17 @@ async fn local(
     let pair = native_pty_system().openpty(size(cols, rows))?;
     let mut command = CommandBuilder::new("powershell.exe");
     command.arg("-NoLogo");
+    if show_ipv4 {
+        // 요청의 문자열과 관계없이 새 로컬 셸에서 고정 조회만 실행한다.
+        command.args(["-NoProfile", "-NoExit", "-Command", concat!(
+            "Write-Output 'Local IPv4'; ",
+            "$connections = Get-NetIPConfiguration | Where-Object { ",
+            "$_.NetAdapter.Status -eq 'Up' -and $_.IPv4DefaultGateway }; ",
+            "if ($connections) { $connections | Select-Object InterfaceAlias, ",
+            "@{Name='IPv4';Expression={$_.IPv4Address.IPAddress -join ', '}} | Format-Table -AutoSize } ",
+            "else { Write-Output '(No active interface with an IPv4 default gateway)' }",
+        )]);
+    }
     if let Some(home) = std::env::var_os("USERPROFILE") {
         command.cwd(home);
     }

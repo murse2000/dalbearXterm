@@ -667,7 +667,7 @@ async function send(view: View, bytes: Uint8Array): Promise<void> {
   // 큰 붙여넣기도 IPC 메시지 한도를 넘지 않도록 순서대로 보낸다.
   for (let offset = 0; offset < bytes.length; offset += 32768) await api.write(view.id, bytes.slice(offset, offset + 32768));
 }
-async function connect(profile: Profile, credentials: Credentials): Promise<void> {
+async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean): Promise<void> {
   if (views.size === 0) sidebarExpanded(false);
   const id = crypto.randomUUID();
   const term = new Terminal(terminalOptions());
@@ -727,7 +727,7 @@ async function connect(profile: Profile, credentials: Credentials): Promise<void
     return true;
   });
   term.focus();
-  try { await api.connect(id, profile, credentials, term.cols, term.rows); }
+  try { await api.connect(id, profile, credentials, term.cols, term.rows, showIpv4); }
   finally { delete credentials.password; delete credentials.passphrase; }
 }
 async function closeView(id: string): Promise<void> {
@@ -775,7 +775,7 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
   if (!view || view.profile.kind !== 'ssh' || view.state !== 'connected') throw new Error('먼저 SSH 세션을 연결하세요.');
   filesId = view.id; sidebarMode('files'); element('files-session').textContent = `${view.profile.username}@${view.profile.host}`; await loadFiles('.');
 }
-function local(): Promise<void> { return connect({ id: crypto.randomUUID(), name: '로컬 PowerShell', kind: 'local' }, {}); }
+function local(showIpv4 = false): Promise<void> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
 function split(): void { if (views.size < 2) return; homeSelected = false; secondaryId = secondaryId ? undefined : [...views.keys()].find(id => id !== activeId); renderWorkspace(); }
 function aiTarget(label: string, requireNamed = false): View {
   const matches = label ? [...views.values()].filter(view => view.label === label) : [];
@@ -822,6 +822,7 @@ async function executeAiAction(request: AiRequest, sendTarget?: View, savedProfi
     case 'new_ssh': showDialog('ssh'); break;
     case 'new_serial': showDialog('serial'); break;
     case 'new_local': await local(); break;
+    case 'show_local_ipv4': await local(true); return '로컬 PowerShell에 IPv4 조회를 시작했습니다.';
     case 'disconnect': await api.disconnect(aiTarget(target, true).id); break;
     case 'send_text': {
       const view = sendTarget!;
@@ -857,7 +858,7 @@ async function executeAiAction(request: AiRequest, sendTarget?: View, savedProfi
     case 'close_tab': await closeView(aiTarget(target, true).id); break;
     default: throw new Error('지원하지 않는 조작입니다.');
   }
-  return '승인한 앱 조작을 적용했습니다.';
+  return '앱 조작을 적용했습니다.';
 }
 if (api.ai) mountAiPanel(api.ai, () => {
   const candidates = [...views.values()].filter(view => !view.pane.hidden && view.term.hasSelection());
