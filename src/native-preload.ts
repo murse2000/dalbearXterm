@@ -29,7 +29,7 @@ const api: Api = {
     enable: (enabled: boolean) => invoke<{ enabled: boolean; command: string }>(enabled ? 'mcp-enable' : 'mcp-disable'),
     share: (output: { title: string; text: string } | null) => invoke<{ enabled: boolean; command: string }>(output ? 'mcp-share' : 'mcp-clear', output),
     claim: (id: string, immediate: boolean) => invoke<boolean>('mcp-claim', { id, immediate }),
-    resolve: (id: string, accepted: boolean, message: string) => invoke<{ enabled: boolean; command: string }>('mcp-resolve', { id, accepted, message }),
+    resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<{ enabled: boolean; command: string }>('mcp-resolve', { id, accepted, message, output }),
     onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }
   }),
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),

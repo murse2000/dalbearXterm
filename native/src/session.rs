@@ -223,7 +223,18 @@ pub async fn run(
                 .await
                 .unwrap_or_else(|error| Err(error.into()))
         }
-        _ => local(&session, cols, rows, show_ipv4, rx, &mut ready).await,
+        _ => {
+            local(
+                &session,
+                cols,
+                rows,
+                show_ipv4,
+                profile["startupScript"].as_str(),
+                rx,
+                &mut ready,
+            )
+            .await
+        }
     };
     session.connected.store(false, Relaxed);
     session.stop.cancel();
@@ -535,6 +546,7 @@ async fn local(
     cols: u16,
     rows: u16,
     show_ipv4: bool,
+    startup_script: Option<&str>,
     mut rx: mpsc::Receiver<Request>,
     ready: &mut Option<oneshot::Sender<Result<()>>>,
 ) -> Result<()> {
@@ -557,6 +569,19 @@ async fn local(
             "@{Name='IPv4';Expression={$_.IPv4Address.IPAddress -join ', '}} | Format-Table -AutoSize } ",
             "else { Write-Output '(No active interface with an IPv4 default gateway)' }",
         )]);
+    } else if let Some(script) = startup_script {
+        ensure!(
+            Path::new(script).is_file(),
+            "PowerShell 시작 스크립트 파일을 찾을 수 없습니다."
+        );
+        command.env("DALBEAR_XTERM_STARTUP_SCRIPT", script);
+        // 파일 경로를 명령 문자열에 넣지 않고 현재 셸에 스크립트를 불러온다.
+        command.args([
+            "-NoProfile",
+            "-NoExit",
+            "-Command",
+            "$dalbearScript = $env:DALBEAR_XTERM_STARTUP_SCRIPT; Remove-Item Env:DALBEAR_XTERM_STARTUP_SCRIPT; . $dalbearScript",
+        ]);
     }
     if let Some(home) = std::env::var_os("USERPROFILE") {
         command.cwd(home);

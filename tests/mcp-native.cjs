@@ -55,6 +55,26 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await page.locator('#ai-clear').click(); await page.locator('#ai-shared').waitFor({ state: 'hidden' });
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
 
+    const read = request('read_output', { target: label });
+    await card.waitFor();
+    assert.match(await card.locator('pre').innerText(), /DALBEAR_MCP_SEND_OK/);
+    await card.getByRole('button', { name: '승인하고 공유' }).click();
+    assert.match((await result(read)).output, /DALBEAR_MCP_SEND_OK/);
+    const deniedRead = request('read_output', { target: label });
+    await card.getByRole('button', { name: '거절' }).click();
+    const deniedReply = await result(deniedRead);
+    assert.equal(deniedReply.accepted, false);
+    assert.equal(deniedReply.output, undefined);
+
+    const hexSent = request('send_hex', { target: label, value: '44 41 4c 42 45 41 52 5f 48 45 58' });
+    await card.getByRole('button', { name: '승인하고 전송' }).click();
+    assert.equal((await result(hexSent)).accepted, true);
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_HEX'));
+    const keySent = request('send_key', { target: label, value: 'enter' });
+    await card.getByRole('button', { name: '승인하고 전송' }).click();
+    assert.equal((await result(keySent)).accepted, true);
+    await page.waitForFunction(() => window.__received.includes('수신: \r'));
+
     assert.equal((await result(request('home'))).accepted, true);
     await page.locator('#empty').waitFor();
     assert.equal((await result(request('switch_tab', { target: label }))).accepted, true);
@@ -66,9 +86,11 @@ async function checkMcp(page, appExe, settings, screenshots) {
     const ipv4Rows = page.locator('.session-pane:not([hidden]) .xterm-rows');
     await ipv4Rows.getByText('Local IPv4', { exact: true }).waitFor();
     await page.waitForFunction(() => {
-      const text = document.querySelector('.session-pane:not([hidden]) .xterm-rows')?.textContent ?? '';
+      const text = document.querySelector('.session-pane:not([hidden]) .xterm-rows')?.innerText ?? '';
       return /\b(?:\d{1,3}\.){3}\d{1,3}\b|No active interface with an IPv4 default gateway/.test(text);
     });
+    const tabs = JSON.parse((await result(request('list_tabs'))).output);
+    assert.deepEqual(tabs.map(({ name, kind }) => [name, kind]), [[label, 'ssh'], ['로컬 IPv4', 'local']]);
     assert.equal(await card.count(), 0);
     assert.match(await page.locator('#ai-history').innerText(), /즉시 실행 · 로컬 IPv4 확인/);
     await ipv4Tab.getByRole('button', { name: /닫기/ }).click();

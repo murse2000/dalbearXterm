@@ -1,6 +1,10 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use std::{fs, io::Write, path::PathBuf};
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 pub struct Store {
@@ -261,7 +265,20 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                         "privateKeyPath",
                     ]
                 }
-                _ => &["id", "name", "kind"],
+                _ => {
+                    if v.get("startupScript").is_some() {
+                        let script = string(&v, "startupScript", 1, 4096)?;
+                        ensure!(
+                            matches!(script.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+                                && Path::new(script)
+                                    .extension()
+                                    .is_some_and(|ext| ext.eq_ignore_ascii_case("ps1"))
+                                && !script.chars().any(char::is_control),
+                            "PowerShell 스크립트의 전체 .ps1 경로를 입력하세요."
+                        );
+                    }
+                    &["id", "name", "kind", "startupScript"]
+                }
             }
         }
         _ => bail!("지원하지 않는 설정입니다."),

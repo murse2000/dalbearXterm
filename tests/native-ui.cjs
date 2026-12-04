@@ -178,12 +178,30 @@ async function freePort() {
         assert.ok(await page.locator('.session-pane:not([hidden]) .signals').isVisible());
         await page.locator('.session-pane:not([hidden])').getByRole('button', { name: '신호', exact: true }).click();
         assert.equal(await page.locator('.session-pane:not([hidden]) .signals').isVisible(), false);
+        const startupScript = path.resolve(root, "로컬 테스트 & '환경'.ps1");
+        await fs.writeFile(startupScript, "$env:DALBEAR_LOCAL_TEST = 'profile'\r\nWrite-Output 'DALBEAR_STARTUP_PROFILE_OK'\r\n");
+        if (await page.locator('#show-sessions').getAttribute('aria-expanded') === 'false') await page.locator('#show-sessions').click();
+        await page.locator('#new-local-profile').click();
+        await page.locator('#session-name').fill('로컬 시작 스크립트 검증');
+        await page.locator('#local-startup-script').fill(startupScript);
+        await page.locator('#save-only').click();
+        await page.waitForSelector('#connection-dialog:not([open])', { state: 'attached' });
+        await page.locator('#home-tab').click();
+        await page.locator('#home-sessions button').filter({ hasText: '로컬 시작 스크립트 검증' }).click();
+        await page.locator('.session-pane:not([hidden]) .xterm-rows').getByText('DALBEAR_STARTUP_PROFILE_OK', { exact: true }).waitFor();
+        await page.locator('#new-local').click();
+        const plain = page.locator('.session-pane:not([hidden])');
+        await plain.getByRole('button', { name: '송신', exact: true }).click();
+        await plain.locator('.sendbar input').fill("if (!$env:DALBEAR_LOCAL_TEST) { Write-Output 'DALBEAR_PLAIN_PROFILE_OK' }");
+        await plain.locator('.sendbar button').click();
+        await plain.locator('.xterm-rows').getByText('DALBEAR_PLAIN_PROFILE_OK', { exact: true }).waitFor();
         const stored = await fs.readFile(path.join(settings, 'settings.json'), 'utf8'); assert.ok(!stored.includes('test-fixture-password'));
+        assert.equal(JSON.parse(stored).profiles.find(profile => profile.name === '로컬 시작 스크립트 검증').startupScript, startupScript);
         assert.deepEqual(errors, []);
         report.checks = ['화면·포트 준비', '렌더러 격리', '세션 저장', 'SSH 송수신', 'SFTP 목록', 'HEX 이력', '로컬 PowerShell', '분할 화면', '패널·송신줄 접기', '작은 창 도구 배치', '시리얼 신호 접기·오류 표시', '2MiB 연속 출력', '비밀번호 미저장'];
         report.checks.push('일반·다크 저장/재실행 복원', '기존·분할 터미널 동시 테마 전환', '테마 전환 후 연결·출력 유지');
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
-        report.checks.push('MCP 도구 검색·출력 공유·거절/승인·즉시 송신·공유 해제');
+        report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));
       } catch (error) { console.error(error); if (page) { await page.screenshot({ path: path.join(root, 'failure.png') }); console.error(await page.locator('body').innerText()); } throw error; }
       finally {

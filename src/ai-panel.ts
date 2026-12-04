@@ -14,9 +14,11 @@ export interface AiApi {
   enable(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
   claim(id: string, immediate: boolean): Promise<boolean>;
-  resolve(id: string, accepted: boolean, message: string): Promise<AiStatus>;
+  resolve(id: string, accepted: boolean, message: string, output?: string): Promise<AiStatus>;
   onRequest(listener: (request: AiRequest | { id: string }) => void): void;
 }
+
+export type AiResult = string | { message: string; output: string };
 
 export const aiLabels: Record<string, string> = {
   home: '홈 열기', switch_tab: '탭 이동', search: '터미널 검색', set_theme: '테마 변경',
@@ -28,10 +30,11 @@ export const aiLabels: Record<string, string> = {
   show_palette: '명령 팔레트 열기', show_home_settings: '홈 꾸미기 열기', toggle_sidebar: '세션 패널 전환',
   refresh_ports: 'COM 포트 새로 고침', toggle_hex: 'HEX 출력 전환', show_signals: '시리얼 제어 신호 열기',
   choose_log: '로그 저장 위치 선택', stop_log: '로그 저장 종료', choose_upload: '업로드 파일 선택창 열기',
-  close_tab: '탭 닫기'
+  close_tab: '탭 닫기', reconnect: '다시 연결', list_tabs: '열린 탭 확인', clear_terminal: '터미널 출력 지우기',
+  read_output: '최근 터미널 출력 공유', send_key: '터미널 키 전송', send_hex: 'HEX 바이트 전송'
 };
 
-export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { destination?: string; execute(): Promise<string> }): void {
+export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { destination?: string; preview?: string; execute(): Promise<AiResult> }): void {
   const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = find('ai-panel');
   const toggle = find<HTMLButtonElement>('ai-toggle');
@@ -103,13 +106,14 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     let prepared: ReturnType<typeof prepare>;
     try { prepared = prepare(request); }
     catch (error) { void run(async () => { await api.resolve(request.id, false, (error as Error).message); }); return; }
-    const send = request.action === 'send_text';
+    const send = ['send_text', 'send_key', 'send_hex'].includes(request.action);
     const detail = document.createElement('pre');
-    detail.textContent = send ? `${request.target}  ·  ${request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()}\n${request.value}\n${prepared.destination ?? ''}` : [request.target, request.value, prepared.destination].filter(Boolean).join('\n');
+    const ending = request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
+    detail.textContent = [[request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? request.value].filter(Boolean).join('\n');
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';
-    const accept = document.createElement('button'); accept.textContent = send ? '승인하고 전송' : '승인';
+    const accept = document.createElement('button'); accept.textContent = send ? '승인하고 전송' : request.action === 'read_output' ? '승인하고 공유' : '승인';
     card.append(heading, detail);
     const respond = async (approved: boolean) => {
       accept.disabled = reject.disabled = true;
@@ -117,7 +121,8 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
         if (!approved) { await api.resolve(request.id, false, '사용자가 요청을 거절했습니다.'); return; }
         if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) throw new Error('요청이 만료되었습니다.');
         try {
-          const message = await prepared.execute();
+          const result = await prepared.execute();
+          const { message, output } = typeof result === 'string' ? { message: result, output: undefined } : result;
           if ((send || request.immediate) && enabled) {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove();
@@ -125,7 +130,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
             history.prepend(completed);
             if (history.children.length > 6) history.lastElementChild?.remove();
           }
-          await api.resolve(request.id, true, message);
+          await api.resolve(request.id, true, message, output);
         }
         catch (error) { await api.resolve(request.id, false, (error as Error).message); throw error; }
       } finally { remove(request.id); }

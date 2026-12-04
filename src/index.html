@@ -29,7 +29,7 @@
     <aside class="sidebar">
       <nav class="sidebar-rail"><button id="rail-sessions" class="selected" title="저장된 세션">세션</button><button id="rail-files" title="활성 SSH 세션의 SFTP">SFTP</button><button id="rail-ports" title="시리얼 포트 목록">포트</button></nav>
       <div id="sidebar-content" class="sidebar-content">
-      <div class="sidebar-heading"><span>저장된 세션</span><span id="profile-count" class="badge">0</span></div>
+      <div class="sidebar-heading"><span>저장된 세션 <span id="profile-count" class="badge">0</span></span><button type="button" id="new-local-profile">+ 로컬</button></div>
       <input id="profile-filter" class="filter" placeholder="세션 검색…" aria-label="저장된 세션 검색">
       <div id="profiles" class="profile-list"></div>
       <div class="port-box"><div class="sidebar-heading"><span>연결 가능한 COM 포트</span></div><div id="ports"></div></div>
@@ -92,6 +92,10 @@
         <div id="key-fields"><label>개인키 경로<div class="input-action"><input id="ssh-key" placeholder="개인키 파일을 선택하세요"><button id="choose-key" type="button">찾기</button></div></label><label>개인키 암호 (필요한 경우)<input id="ssh-passphrase" type="password" autocomplete="off"></label></div>
         <label id="password-field" hidden>비밀번호<input id="ssh-password" type="password" autocomplete="off"></label>
         <p class="form-note">서버 지문을 확인한 뒤 접속합니다. 비밀번호·개인키 내용·키 암호는 세션에 저장하지 않습니다.</p>
+      </div>
+      <div id="local-fields" hidden>
+        <label>PowerShell 시작 스크립트<input id="local-startup-script" maxlength="4096" placeholder="C:\개발\환경설정.ps1"></label>
+        <p class="form-note">이 세션을 열 때 지정한 .ps1 파일을 실행합니다.</p>
       </div>
       <div id="form-error" class="form-error" role="alert"></div>
       <div class="dialog-footer"><label class="check"><input id="save-session" type="checkbox" checked>세션 저장</label><button id="save-only" type="button">저장만</button><button id="connect-button" class="primary" type="submit">연결하기 ↗</button></div>

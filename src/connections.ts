@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { SerialPort } from 'serialport';
@@ -74,7 +75,14 @@ export class Connections extends EventEmitter {
         } else {
           const pty = require('node-pty') as typeof import('node-pty');
           const shell = process.platform === 'win32' ? 'powershell.exe' : (process.env.SHELL || '/bin/sh');
-          entry.pty = pty.spawn(shell, process.platform === 'win32' ? ['-NoLogo'] : [], { cols, rows, name: 'xterm-256color', cwd: process.env.USERPROFILE || process.env.HOME || process.cwd(), env: process.env });
+          const args = process.platform === 'win32' ? ['-NoLogo'] : [];
+          let env = process.env;
+          if (profile.startupScript) {
+            if (process.platform !== 'win32' || !statSync(profile.startupScript, { throwIfNoEntry: false })?.isFile()) throw new Error('PowerShell 시작 스크립트 파일을 찾을 수 없습니다.');
+            env = { ...env, DALBEAR_XTERM_STARTUP_SCRIPT: profile.startupScript };
+            args.push('-NoProfile', '-NoExit', '-Command', '$dalbearScript = $env:DALBEAR_XTERM_STARTUP_SCRIPT; Remove-Item Env:DALBEAR_XTERM_STARTUP_SCRIPT; . $dalbearScript');
+          }
+          entry.pty = pty.spawn(shell, args, { cols, rows, name: 'xterm-256color', cwd: process.env.USERPROFILE || process.env.HOME || process.cwd(), env });
           entry.ptyInput = new StringDecoder('utf8');
           entry.pty.onData(data => this.output(entry, Buffer.from(data, 'utf8')));
           entry.pty.onExit(({ exitCode }) => { entry.pty = undefined; entry.finish?.(exitCode ? new Error(`로컬 셸 종료 코드: ${exitCode}`) : undefined); });
