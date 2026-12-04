@@ -43,8 +43,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(await page.locator('#ai-history').innerText(), /전송 완료[\s\S]+DALBEAR_MCP_SEND_OK/);
     const terminal = page.locator('.session-pane:not([hidden]) .xterm-rows > div').filter({ hasText: 'DALBEAR_MCP_SEND_OK' }).first();
     const row = await terminal.boundingBox();
-    await page.mouse.move(row.x + 2, row.y + row.height / 2); await page.mouse.down();
-    await page.mouse.move(row.x + Math.min(420, row.width - 4), row.y + row.height / 2, { steps: 8 }); await page.mouse.up();
+    await page.mouse.dblclick(row.x + Math.min(100, row.width - 4), row.y + row.height / 2);
     await page.locator('#ai-capture').click();
     assert.match(await page.locator('#ai-selection').inputValue(), /DALBEAR_MCP_SEND_OK/);
     await page.locator('#ai-share').click(); await page.locator('#ai-shared').waitFor();

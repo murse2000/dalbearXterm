@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { access, mkdir } from 'node:fs/promises';
@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
   window = new BrowserWindow({ width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   const command = (label: string, action: MenuAction, accelerator?: string) => ({ label, accelerator, click: () => window.webContents.send('menu-action', action) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    { label: '터미널', submenu: [command('로컬 터미널 시작', 'local', 'Ctrl+Shift+T'), command('명령 팔레트', 'palette', 'Ctrl+Shift+P'), command('출력 지우기', 'clear'), command('출력 검색', 'search', 'Ctrl+Shift+F'), { type: 'separator' }, { role: 'quit', label: '종료' }] },
+    { label: '터미널', submenu: [command('로컬 터미널 시작', 'local', 'Ctrl+Shift+T'), command('명령 팔레트', 'palette', 'Ctrl+Shift+P'), command('선택 복사', 'copy'), command('붙여넣기', 'paste'), command('클립보드…', 'clipboard'), command('출력 지우기', 'clear'), command('출력 검색', 'search', 'Ctrl+Shift+F'), { type: 'separator' }, { role: 'quit', label: '종료' }] },
     { label: '세션', submenu: [command('새 시리얼 연결', 'serial', 'Ctrl+Shift+N'), command('새 SSH 연결', 'ssh'), command('새 로컬 세션 설정…', 'local-profile'), command('저장된 세션', 'sessions'), command('작업 공간…', 'workspaces'), { type: 'separator' }, command('현재 연결 종료', 'disconnect')] },
     { label: '보기', submenu: [command('시작 화면', 'home'), command('화면 분할', 'split'), command('SFTP 파일', 'files'), command('터미널 설정', 'display', 'Ctrl+,'), { label: '테마', submenu: (['light', 'dark'] as Theme[]).map(theme => ({ ...command(theme === 'dark' ? '다크' : '일반', `theme-${theme}`), id: `theme-${theme}`, type: 'radio' as const, checked: store.theme() === theme })) }, { type: 'separator' }, { role: 'togglefullscreen', label: '전체 화면' }] },
     { label: '도구', submenu: [command('포트 새로고침', 'refresh'), command('로그 저장 시작 / 종료', 'log')] },
@@ -56,6 +56,8 @@ app.whenReady().then(async () => {
     });
   }
   handle('profiles', z.undefined(), () => store.profiles());
+  handle('clipboard-read', z.undefined(), () => clipboard.readText());
+  handle('clipboard-write', z.string().min(1), text => clipboard.writeText(text));
   handle('theme', z.undefined(), () => store.theme());
   handle('home-appearance', z.undefined(), () => store.homeAppearance());
   handle('home-appearance-set', homeAppearanceSchema, appearance => store.setHomeAppearance(appearance));

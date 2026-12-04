@@ -69,9 +69,11 @@ export type AppEvent =
   | { type: 'transfer'; id: string; transferId: string; bytes: number; total: number; state: 'running' | 'completed' | 'cancelled' | 'error'; message: string };
 export interface RemoteEntry { name: string; directory: boolean; size: number; modified: number; }
 export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; usbDevice?: UsbDevice; }
-export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark';
+export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark' | 'copy' | 'paste' | 'clipboard';
 export interface Api {
   ai?: AiApi;
+  clipboardRead(): Promise<string>;
+  clipboardWrite(text: string): Promise<void>;
   homeAppearance(): Promise<HomeAppearance>;
   setHomeAppearance(appearance: HomeAppearance): Promise<HomeAppearance>;
   theme(): Promise<Theme>;

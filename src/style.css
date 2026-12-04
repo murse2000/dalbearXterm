@@ -206,6 +206,8 @@ label>input, label>select { margin-top: 5px; }
 .form-note { color: var(--muted); font-size: 10px; line-height: 1.8; margin: 8px 0 16px; }
 .dialog-footer { display: flex; gap: 9px; align-items: center; border-top: 1px solid var(--border); padding-top: 17px; margin-top: 18px; }
 .dialog-footer .check { margin: 0 auto 0 0; }
+#clipboard-text { display: block; width: 100%; resize: vertical; padding: 6px 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 12px Consolas, "Malgun Gothic", monospace; }
+#clipboard-target { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .input-action { display: flex; gap: 6px; margin-top: 5px; }
 .input-action input { min-width: 0; }
 .form-error { color: var(--error); font-size: 11px; line-height: 1.6; }

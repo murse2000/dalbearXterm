@@ -8,8 +8,18 @@ const events = new Set<(event: AppEvent) => void>();
 const menus = new Set<(action: MenuAction) => void>();
 const themes = new Set<(theme: Theme) => void>();
 const aiRequests = new Set<(request: AiRequest | { id: string }) => void>();
-function invoke<T>(action: string, body?: unknown): Promise<T> {
-  return new Promise((resolve, reject) => { const requestId = ++sequence; pending.set(requestId, { resolve: resolve as (value: unknown) => void, reject }); bridge.postMessage({ kind: 'invoke', requestId, action, body }); });
+function invoke<T>(action: string, body?: unknown, host = false): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const requestId = ++sequence;
+    const request = { kind: 'invoke', requestId, action, body };
+    const message = host ? JSON.stringify(request) : request;
+    if (typeof message === 'string' && JSON.stringify(message).length > 1024 * 1024) {
+      reject(new Error('클립보드 텍스트가 너무 깁니다. 범위를 줄여 다시 복사하세요.'));
+      return;
+    }
+    pending.set(requestId, { resolve: resolve as (value: unknown) => void, reject });
+    bridge.postMessage(message);
+  });
 }
 bridge.addEventListener('message', ({ data }) => {
   if (data.kind === 'reply') {
@@ -24,6 +34,8 @@ bridge.addEventListener('message', ({ data }) => {
   else if (data.kind === 'mcp-request' || data.kind === 'mcp-request-end') for (const listener of aiRequests) listener(data);
 });
 const api: Api = {
+  clipboardRead: () => invoke('clipboard-read', undefined, true),
+  clipboardWrite: text => invoke('clipboard-write', text, true),
   ai: Object.freeze({
     status: () => invoke<{ enabled: boolean; command: string }>('mcp-status'),
     enable: (enabled: boolean) => invoke<{ enabled: boolean; command: string }>(enabled ? 'mcp-enable' : 'mcp-disable'),

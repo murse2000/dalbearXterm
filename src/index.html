@@ -102,6 +102,17 @@
       <div class="dialog-footer"><label class="check"><input id="save-session" type="checkbox" checked>세션 저장</label><button id="save-only" type="button">저장만</button><button id="connect-button" class="primary" type="submit">연결하기 ↗</button></div>
     </form>
   </dialog>
+  <dialog id="clipboard-dialog" aria-labelledby="clipboard-title">
+    <form id="clipboard-form">
+      <div class="dialog-heading"><h2 id="clipboard-title">클립보드</h2><button type="button" id="clipboard-close" class="icon-button" aria-label="클립보드 닫기">×</button></div>
+      <textarea id="clipboard-text" aria-label="클립보드 텍스트" rows="7" spellcheck="false"></textarea>
+      <div class="dialog-footer">
+        <span id="clipboard-target"></span>
+        <button type="button" id="clipboard-copy">클립보드에 복사</button>
+        <button type="submit" id="clipboard-paste" class="primary">터미널에 붙여넣기</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="workspaces-dialog" aria-labelledby="workspaces-title">
     <form id="workspaces-form">
       <div class="dialog-heading"><h2 id="workspaces-title">작업 공간</h2><button id="workspaces-close" type="button" class="icon-button" aria-label="작업 공간 닫기">×</button></div>

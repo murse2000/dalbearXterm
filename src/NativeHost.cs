@@ -35,6 +35,7 @@ class NativeHost : Form {
   UpdateDialog updateDialog;
   bool checkingUpdates;
   bool restartForUpdate;
+  Task clipboardWork = Task.CompletedTask;
   static readonly string Version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
 
   [STAThread]
@@ -49,6 +50,7 @@ class NativeHost : Form {
     Controls.Add(web); Controls.Add(menu); MainMenuStrip = menu; menu.Enabled = false;
     var terminal = new ToolStripMenuItem("터미널");
     Add(terminal, "로컬 터미널 시작", "local", Keys.Control | Keys.Shift | Keys.T);
+    Add(terminal, "선택 복사", "copy"); Add(terminal, "붙여넣기", "paste"); Add(terminal, "클립보드…", "clipboard");
     Add(terminal, "출력 지우기", "clear"); Add(terminal, "출력 검색", "search", Keys.Control | Keys.Shift | Keys.F);
     terminal.DropDownItems.Add(new ToolStripSeparator()); terminal.DropDownItems.Add("종료", null, delegate { Close(); });
     var sessions = new ToolStripMenuItem("세션"); Add(sessions, "새 시리얼 연결", "serial", Keys.Control | Keys.Shift | Keys.N); Add(sessions, "새 SSH 연결", "ssh"); Add(sessions, "새 로컬 세션 설정…", "local-profile"); Add(sessions, "저장된 세션", "sessions"); Add(sessions, "작업 공간…", "workspaces"); Add(sessions, "현재 연결 종료", "disconnect");
@@ -84,8 +86,14 @@ class NativeHost : Form {
           e.State = e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && e.IsUserInitiated && e.Uri.StartsWith(Origin) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
         };
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
-          if (e.Source != Origin + "index.html" || closing || e.WebMessageAsJson.Length > 1024 * 1024) return;
-          Send(e.WebMessageAsJson);
+          if (e.Source != Origin + "index.html" || closing) return;
+          var message = e.WebMessageAsJson;
+          if (message.Length > 1024 * 1024) return;
+          if (message.StartsWith("\"", StringComparison.Ordinal)) {
+            var clipboardRequest = e.TryGetWebMessageAsString();
+            // WebView2 콜백이 끝난 뒤 UI 스레드에서 Windows 클립보드에 접근한다.
+            BeginInvoke(new Action(delegate { clipboardWork = HandleClipboard(clipboardWork, clipboardRequest); }));
+          } else Send(message);
         };
         web.NavigationCompleted += async delegate {
           menu.Enabled = true;
@@ -156,6 +164,39 @@ class NativeHost : Form {
   }
   void Send(string message) {
     if (backend != null && !backend.HasExited) { try { input.WriteLine(message); } catch (IOException) { } }
+  }
+  async Task HandleClipboard(Task previous, string message) {
+    await previous;
+    if (closing || IsDisposed) return;
+    Dictionary<string, object> request;
+    try { request = json.Deserialize<Dictionary<string, object>>(message); }
+    catch (ArgumentException) { return; }
+    catch (InvalidOperationException) { return; }
+    object id, action, body;
+    if (request == null || !request.TryGetValue("requestId", out id) || !(id is int) || !request.TryGetValue("action", out action)) return;
+    try {
+      Func<string> operation;
+      if (Equals(action, "clipboard-read")) {
+        operation = () => Clipboard.GetText(TextDataFormat.UnicodeText);
+      } else if (Equals(action, "clipboard-write") && request.TryGetValue("body", out body) && body is string) {
+        var text = (string)body;
+        if (text.Length == 0) throw new InvalidOperationException("복사할 텍스트가 없습니다.");
+        operation = () => { Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 2, 20); return null; };
+      } else throw new InvalidOperationException("지원하지 않는 클립보드 요청입니다.");
+      string result;
+      try { result = operation(); }
+      catch (ExternalException) {
+        // 다른 앱의 클립보드 잠금이 풀릴 때까지 UI 스레드를 막지 않는다.
+        await Task.Delay(120);
+        if (closing || IsDisposed) return;
+        result = operation();
+      }
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = true, value = result }));
+    } catch (ExternalException) {
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = false, error = "클립보드가 사용 중입니다. 다시 시도하세요." }));
+    } catch (InvalidOperationException error) {
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = false, error = error.Message }));
+    }
   }
   string Option(Dictionary<string, object> options, string name) { object value; return options.TryGetValue(name, out value) ? Convert.ToString(value) : ""; }
   void Receive(string message) {

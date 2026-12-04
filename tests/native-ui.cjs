@@ -10,6 +10,7 @@ const path = require('node:path');
 const { createFixture } = require('./fixture.cjs');
 const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./home-appearance.cjs');
 const { checkMcp } = require('./mcp-native.cjs');
+const { checkClipboard } = require('./native-clipboard.cjs');
 
 async function freePort() {
   const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -128,6 +129,7 @@ async function freePort() {
         await page.locator('.session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
         await page.locator('.sendbar input').fill('DALBEAR_NATIVE_SSH_OK'); await page.locator('.sendbar button').click();
         await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_NATIVE_SSH_OK'));
+        if (process.env.DALBEAR_TEST_CLIPBOARD === '1') await checkClipboard(page, child.pid);
         await checkMcp(page, appExe, settings, root);
         const terminalBackground = await page.locator('.terminal-wrap').evaluate(node => getComputedStyle(node).backgroundColor);
         await page.locator('#home-tab').click(); await configureHome(page, run, root);
@@ -232,6 +234,7 @@ async function freePort() {
         report.checks.push('일반·다크 저장/재실행 복원', '기존·분할 터미널 동시 테마 전환', '테마 전환 후 연결·출력 유지');
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
         report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
+        if (process.env.DALBEAR_TEST_CLIPBOARD === '1') report.checks.push('드래그 복사·Windows 클립보드·우클릭/단축키 붙여넣기·여러 줄 취소');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));
       } catch (error) { console.error(error); if (page) { await page.screenshot({ path: path.join(root, 'failure.png') }); console.error(await page.locator('body').innerText()); } throw error; }
       finally {

@@ -6,6 +6,8 @@ async function invoke<T>(action: string, body?: unknown): Promise<T> {
   return result.value;
 }
 const api: Api = {
+  clipboardRead: () => invoke('clipboard-read'),
+  clipboardWrite: text => invoke('clipboard-write', text),
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),
   theme: () => invoke('theme'), setTheme: theme => invoke('theme-set', theme),
   onTheme: listener => {

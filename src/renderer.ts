@@ -38,6 +38,9 @@ interface View {
   shareOutput: boolean;
 }
 const views = new Map<string, View>();
+let lastTerminalFocus: string | undefined;
+let clipboardTarget: View | undefined;
+let copyDrag: { view: View; x: number; y: number } | undefined;
 let draggingId: string | undefined;
 let renamingId: string | undefined;
 let display: Display = { ...DEFAULT_DISPLAY };
@@ -712,6 +715,73 @@ async function send(view: View, bytes: Uint8Array): Promise<void> {
   // 큰 붙여넣기도 IPC 메시지 한도를 넘지 않도록 순서대로 보낸다.
   for (let offset = 0; offset < bytes.length; offset += 32768) await api.write(view.id, bytes.slice(offset, offset + 32768));
 }
+function clipboardView(): View | undefined {
+  if (homeSelected) return;
+  const focused = lastTerminalFocus ? views.get(lastTerminalFocus) : undefined;
+  return focused && !focused.pane.hidden ? focused : activeId ? views.get(activeId) : undefined;
+}
+async function copyTerminal(view: View): Promise<void> {
+  const text = view.term.getSelection();
+  if (text) await api.clipboardWrite(text);
+}
+async function pasteTerminal(view: View, pasted?: string): Promise<boolean> {
+  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('먼저 세션을 연결하세요.');
+  const text = pasted ?? await api.clipboardRead();
+  if (!text) return false;
+  if (/[\r\n]/.test(text) && !confirm('여러 줄을 터미널에 붙여넣을까요? 줄 끝 문자는 명령을 실행할 수 있습니다.')) return false;
+  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('터미널 연결이 변경되었습니다.');
+  view.term.focus();
+  view.term.paste(text);
+  return true;
+}
+function bindTerminalClipboard(view: View, host: HTMLElement): void {
+  host.addEventListener('focusin', () => { lastTerminalFocus = view.id; });
+  host.addEventListener('mousedown', event => {
+    if (event.button === 2) { event.stopPropagation(); return; }
+    if (event.button === 0 && event.target instanceof Element && event.target.closest('.xterm-screen')) {
+      copyDrag = { view, x: event.clientX, y: event.clientY };
+    }
+  }, true);
+  host.addEventListener('contextmenu', event => {
+    if (event.button !== 2) return;
+    event.preventDefault(); event.stopPropagation();
+    void run(() => pasteTerminal(view));
+  }, true);
+  host.addEventListener('paste', event => {
+    event.preventDefault(); event.stopPropagation();
+    void run(() => pasteTerminal(view, event.clipboardData?.getData('text/plain')));
+  }, true);
+  view.term.attachCustomKeyEventHandler(event => {
+    if (event.type !== 'keydown' || event.altKey || event.metaKey || event.isComposing) return true;
+    const copy = (event.ctrlKey && event.code === 'KeyC' && (event.shiftKey || view.term.hasSelection()))
+      || (event.ctrlKey && !event.shiftKey && event.code === 'Insert');
+    const paste = (event.ctrlKey && event.code === 'KeyV') || (!event.ctrlKey && event.shiftKey && event.code === 'Insert');
+    if (!copy && !paste) return true;
+    event.preventDefault();
+    if (!event.repeat) void run(() => copy ? copyTerminal(view) : pasteTerminal(view));
+    return false;
+  });
+}
+window.addEventListener('mousedown', () => { copyDrag = undefined; }, true);
+window.addEventListener('mouseup', event => {
+  const drag = copyDrag; copyDrag = undefined;
+  if (event.button === 0 && drag && views.get(drag.view.id) === drag.view && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) >= 3) {
+    void run(() => copyTerminal(drag.view));
+  }
+});
+window.addEventListener('blur', () => { copyDrag = undefined; });
+
+async function openClipboard(): Promise<void> {
+  const target = clipboardView();
+  const text = await api.clipboardRead();
+  const dialog = element<HTMLDialogElement>('clipboard-dialog');
+  if (dialog.open) return;
+  clipboardTarget = target;
+  element<HTMLTextAreaElement>('clipboard-text').value = text;
+  element('clipboard-target').textContent = target?.label ?? '';
+  element<HTMLButtonElement>('clipboard-paste').disabled = target?.state !== 'connected';
+  dialog.showModal();
+}
 function clearTerminal(view: View): void {
   view.term.clear(); view.hexHistory.clear(); view.hex.textContent = ''; disposeAllHighlights(view);
   view.filter.schedule();
@@ -779,11 +849,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   // 전송 순서를 유지하고 실패한 명령을 재연결 후 재전송하지 않는다.
   let writes: Promise<void> = Promise.resolve();
   term.onData(data => { const bytes = profile.kind === 'serial' && data === '\r' ? encodeSend('', 'text', profile.eol) : new TextEncoder().encode(data); if (!bytes.length) return; writes = writes.then(() => send(view, bytes)).catch(error => toast((error as Error).message)); });
-  term.attachCustomKeyEventHandler(event => {
-    if (event.type === 'keydown' && event.ctrlKey && event.shiftKey && event.code === 'KeyC') { void run(() => navigator.clipboard.writeText(term.getSelection())); return false; }
-    if (event.type === 'keydown' && event.ctrlKey && event.shiftKey && event.code === 'KeyV') { void run(async () => { const text = await navigator.clipboard.readText(); if (!/[\r\n]/.test(text) || confirm('여러 줄을 터미널에 붙여넣을까요? 줄 끝 문자는 명령을 실행할 수 있습니다.')) term.paste(text); }); return false; }
-    return true;
-  });
+  bindTerminalClipboard(view, host);
   term.focus();
   try { await api.connect(id, profile, credentials, term.cols, term.rows, showIpv4); }
   finally { delete credentials.password; delete credentials.passphrase; }
@@ -1132,6 +1198,24 @@ function onEvent(event: AppEvent): void {
 }
 api.onEvent(onEvent);
 api.onTheme(applyTheme);
+element('clipboard-close').addEventListener('click', () => element<HTMLDialogElement>('clipboard-dialog').close());
+element<HTMLDialogElement>('clipboard-dialog').addEventListener('close', () => { clipboardTarget = undefined; element<HTMLTextAreaElement>('clipboard-text').value = ''; });
+element('clipboard-copy').addEventListener('click', () => { void run(async () => {
+  const text = value('clipboard-text');
+  if (!text) return;
+  await api.clipboardWrite(text);
+  toast('Windows 클립보드에 복사했습니다.');
+}); });
+element('clipboard-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const target = clipboardTarget;
+  if (target) void run(async () => {
+    if (await pasteTerminal(target, value('clipboard-text'))) {
+      element<HTMLDialogElement>('clipboard-dialog').close();
+      target.term.focus();
+    }
+  });
+});
 element('ai-watch').addEventListener('click', () => { void run(toggleLiveOutput); });
 element('customize-home').addEventListener('click', showHomeAppearance);
 for (const id of ['home-appearance-close', 'home-appearance-cancel']) element(id).addEventListener('click', () => { if (!homeSaving) element<HTMLDialogElement>('home-appearance-dialog').close(); });
@@ -1220,6 +1304,11 @@ api.onMenu(action => {
   const controls = { serial: 'new-serial', ssh: 'new-ssh', local: 'new-local', 'local-profile': 'new-local-profile', home: 'home-tab', sessions: 'show-sessions', workspaces: 'workspaces-open', split: 'split', files: 'toolbar-files', log: 'toolbar-log', refresh: 'refresh-ports' };
   if (action === 'palette') openCommandPalette();
   else if (action === 'display') openTerminalSettings();
+  else if (action === 'clipboard') void run(openClipboard);
+  else if (action === 'copy' || action === 'paste') {
+    const target = clipboardView();
+    if (target) void run(() => action === 'copy' ? copyTerminal(target) : pasteTerminal(target));
+  }
   else if (action in controls) element(controls[action as keyof typeof controls]).click();
   else if (action === 'disconnect' && current) void run(() => api.disconnect(current.id));
   else if (action === 'clear' && current) current.term.clear();
