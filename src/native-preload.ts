@@ -28,6 +28,7 @@ const api: Api = {
     status: () => invoke<{ enabled: boolean; command: string }>('mcp-status'),
     enable: (enabled: boolean) => invoke<{ enabled: boolean; command: string }>(enabled ? 'mcp-enable' : 'mcp-disable'),
     share: (output: { title: string; text: string } | null) => invoke<{ enabled: boolean; command: string }>(output ? 'mcp-share' : 'mcp-clear', output),
+    watch: (id: string, enabled: boolean, title: string) => invoke<{ enabled: boolean; command: string }>('mcp-watch', { id, enabled, title }),
     claim: (id: string, immediate: boolean) => invoke<boolean>('mcp-claim', { id, immediate }),
     resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<{ enabled: boolean; command: string }>('mcp-resolve', { id, accepted, message, output }),
     onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }
@@ -36,6 +37,7 @@ const api: Api = {
   theme: () => invoke('theme'), setTheme: theme => invoke('theme-set', theme),
   onTheme: listener => { themes.add(listener); return () => { themes.delete(listener); }; },
   profiles: () => invoke('profiles'), saveProfile: profile => invoke('profile-save', profile), deleteProfile: id => invoke('profile-delete', { id }), ports: () => invoke('ports'),
+  workspaces: () => invoke('workspaces'), saveWorkspace: workspace => invoke('workspace-save', workspace), deleteWorkspace: id => invoke('workspace-delete', { id }),
   connect: (id, profile, credentials, cols, rows, showIpv4) => invoke('connect', { id, profile, credentials, cols, rows, showIpv4 }), disconnect: id => invoke('disconnect', { id }),
   write: (id, bytes) => invoke('write', { id, bytes: Array.from(bytes) }), resize: (id, cols, rows) => invoke('resize', { id, cols, rows }),
   ack: (id, count) => bridge.postMessage({ kind: 'invoke', action: 'ack', body: { id, count } }), serialSignals: (id, dtr, rts, brk) => invoke('signals', { id, dtr, rts, brk }),

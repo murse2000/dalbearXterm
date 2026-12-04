@@ -3,10 +3,11 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { HexHistory } from './hex-history';
+import { createLogFilter } from './log-filter';
 import { terminalThemes } from './theme';
 import { homeTextColor, readHomeLogo } from './home-appearance';
 import { mountAiPanel, type AiRequest, type AiResult } from './ai-panel';
-import { encodeSend, displaySchema, highlightSchema, profileSchema, DEFAULT_DISPLAY, type Api, type AppEvent, type Credentials, type Profile, type ConnectionState, type PortInfo, type Theme, type HomeAppearance, type SavedCommand, type Display, type Highlight } from './model';
+import { encodeSend, displaySchema, highlightSchema, profileSchema, workspaceSchema, DEFAULT_DISPLAY, type Api, type AppEvent, type Credentials, type Profile, type ConnectionState, type PortInfo, type Theme, type HomeAppearance, type SavedCommand, type Display, type Highlight, type Workspace } from './model';
 
 declare global { interface Window { terminal: Api } }
 const api = window.terminal;
@@ -15,6 +16,10 @@ const input = (id: string) => element<HTMLInputElement>(id);
 const value = (id: string) => (element(id) as HTMLInputElement | HTMLSelectElement).value;
 const set = (id: string, val: unknown) => { (element(id) as HTMLInputElement | HTMLSelectElement).value = String(val); };
 let profiles: Profile[] = [];
+let workspaces: Workspace[] = [];
+let workspaceBusy = false;
+let workspaceConnection: ((id?: string) => void) | undefined;
+let liveOutputBusy = false;
 let ports: PortInfo[] = [];
 let activeId: string | undefined;
 let secondaryId: string | undefined;
@@ -29,6 +34,8 @@ interface View {
   searchInput: HTMLInputElement; searchCount: HTMLElement; searchOptions: { caseSensitive: boolean; regex: boolean };
   highlightTimer?: ReturnType<typeof setTimeout>;
   highlightRows: Map<number, { text: string; nodes: { decoration: IDecoration; marker: IMarker }[] }>;
+  filter: ReturnType<typeof createLogFilter>;
+  shareOutput: boolean;
 }
 const views = new Map<string, View>();
 let draggingId: string | undefined;
@@ -347,6 +354,8 @@ function populatePorts(selected = value('serial-port')): void {
 }
 function showDialog(kind: Profile['kind'], profile?: Profile): void {
   element<HTMLFormElement>('connection-form').reset();
+  input('save-session').disabled = false;
+  element<HTMLButtonElement>('save-only').disabled = false;
   set('profile-id', profile?.id || crypto.randomUUID()); set('connection-kind', kind);
   set('session-name', profile?.name || { serial: '시리얼 콘솔', ssh: 'SSH 서버', local: '로컬 PowerShell' }[kind]);
   element('dialog-title').textContent = { serial: '시리얼 연결', ssh: 'SSH 연결', local: '로컬 세션 설정' }[kind];
@@ -355,7 +364,16 @@ function showDialog(kind: Profile['kind'], profile?: Profile): void {
   for (const name of ['ssh-host', 'ssh-user']) input(name).required = kind === 'ssh';
   if (kind === 'serial') {
     populatePorts(profile?.kind === 'serial' ? profile.path : ports[0]?.path);
-    if (profile?.kind === 'serial') { set('baud-rate', profile.baudRate); set('data-bits', profile.dataBits); set('stop-bits', profile.stopBits); set('parity', profile.parity); set('flow-control', profile.flowControl); set('eol', profile.eol); input('local-echo').checked = profile.localEcho; }
+    if (profile?.kind === 'serial') {
+      set('baud-rate', profile.baudRate); set('data-bits', profile.dataBits); set('stop-bits', profile.stopBits); set('parity', profile.parity); set('flow-control', profile.flowControl); set('eol', profile.eol); input('local-echo').checked = profile.localEcho;
+      input('serial-auto-reconnect').checked = Boolean(profile.usbDevice);
+      const device = profile.usbDevice;
+      if (device) {
+        const matches = ports.filter(port => port.usbDevice?.vid === device.vid
+          && port.usbDevice.pid === device.pid && port.usbDevice.serialNumber === device.serialNumber);
+        if (matches.length === 1) set('serial-port', matches[0].path);
+      }
+    }
   }
   if (profile?.kind === 'ssh') { set('ssh-host', profile.host); set('ssh-port', profile.port); set('ssh-user', profile.username); set('ssh-auth', profile.auth); set('ssh-key', profile.privateKeyPath); }
   if (profile?.kind === 'local') set('local-startup-script', profile.startupScript ?? '');
@@ -365,19 +383,33 @@ function authFields(): void { const key = value('ssh-auth') === 'key'; element('
 function readProfile(): Profile {
   const base = { id: value('profile-id'), name: value('session-name').trim() };
   if (value('connection-kind') === 'local') return profileSchema.parse({ ...base, kind: 'local', startupScript: value('local-startup-script').trim() || undefined });
-  if (value('connection-kind') === 'serial') return profileSchema.parse({ ...base, kind: 'serial', path: value('serial-port'), baudRate: Number(value('baud-rate')), dataBits: Number(value('data-bits')), stopBits: Number(value('stop-bits')), parity: value('parity'), flowControl: value('flow-control'), eol: value('eol'), localEcho: input('local-echo').checked });
+  if (value('connection-kind') === 'serial') {
+    const path = value('serial-port');
+    const usbDevice = input('serial-auto-reconnect').checked ? ports.find(port => port.path === path)?.usbDevice : undefined;
+    if (input('serial-auto-reconnect').checked && !usbDevice) throw new Error('자동 재연결에는 USB 일련번호가 있는 포트를 선택하세요.');
+    return profileSchema.parse({ ...base, kind: 'serial', path, baudRate: Number(value('baud-rate')), dataBits: Number(value('data-bits')), stopBits: Number(value('stop-bits')), parity: value('parity'), flowControl: value('flow-control'), eol: value('eol'), localEcho: input('local-echo').checked, usbDevice });
+  }
   return profileSchema.parse({ ...base, kind: 'ssh', host: value('ssh-host'), port: Number(value('ssh-port')), username: value('ssh-user'), auth: value('ssh-auth'), privateKeyPath: value('ssh-key') });
 }
 async function submit(connectNow: boolean): Promise<void> {
+  let restore: typeof workspaceConnection;
   try {
     if (!element<HTMLFormElement>('connection-form').reportValidity()) return;
     const profile = readProfile();
     const credentials: Credentials = { password: value('ssh-password') || undefined, passphrase: value('ssh-passphrase') || undefined };
     if (!connectNow || input('save-session').checked) { profiles = await api.saveProfile(profile); renderProfiles(); }
     input('ssh-password').value = ''; input('ssh-passphrase').value = '';
+    restore = workspaceConnection;
+    workspaceConnection = undefined;
     element<HTMLDialogElement>('connection-dialog').close();
-    if (connectNow) await connect(profile, credentials);
-  } catch (error) { if (element<HTMLDialogElement>('connection-dialog').open) element('form-error').textContent = (error as Error).message; else toast((error as Error).message); }
+    if (connectNow) {
+      const id = await connect(profile, credentials);
+      restore?.(id);
+    }
+  } catch (error) {
+    restore?.();
+    if (element<HTMLDialogElement>('connection-dialog').open) element('form-error').textContent = (error as Error).message; else toast((error as Error).message);
+  }
 }
 function fit(view: View): void {
   if (view.pane.hidden || !view.pane.clientWidth) return;
@@ -667,7 +699,12 @@ function renderTab(view: View, home: boolean): HTMLElement {
     draggingId = undefined; clearDropHints();
     if (dragged) moveView(dragged, view.id, after);
   });
-  tab.append(dot, name, close);
+  tab.append(dot, name);
+  if (view.shareOutput) {
+    const indicator = document.createElement('span'); indicator.className = 'ai-live-dot'; indicator.title = 'AI 출력 공유 중'; indicator.setAttribute('aria-label', 'AI 출력 공유 중');
+    tab.append(indicator);
+  }
+  tab.append(close);
   return tab;
 }
 async function send(view: View, bytes: Uint8Array): Promise<void> {
@@ -677,27 +714,33 @@ async function send(view: View, bytes: Uint8Array): Promise<void> {
 }
 function clearTerminal(view: View): void {
   view.term.clear(); view.hexHistory.clear(); view.hex.textContent = ''; disposeAllHighlights(view);
+  view.filter.schedule();
+}
+function connectionOpen(view: View): boolean {
+  return view.state === 'connected' || view.state === 'connecting' || view.state === 'reconnecting';
 }
 async function reconnect(view: View): Promise<void> {
   if (view.profile.kind === 'local') await connect(view.profile, {});
   else showDialog(view.profile.kind, view.profile);
 }
-async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean): Promise<void> {
+async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean): Promise<string> {
   if (views.size === 0) sidebarExpanded(false);
   const id = crypto.randomUUID();
   const term = new Terminal(terminalOptions());
+  const filter = createLogFilter(term);
   const fitAddon = new FitAddon(); const search = new SearchAddon(); term.loadAddon(fitAddon); term.loadAddon(search);
   const pane = document.createElement('article'); pane.className = 'session-pane'; pane.dataset.sessionId = id;
   const toolbar = document.createElement('div'); toolbar.className = 'session-toolbar';
   const detail = document.createElement('span'); detail.className = 'details'; detail.textContent = description(profile); detail.title = detail.textContent;
   const logButton = button('○ 로그', async () => view.log ? api.logStop(id) : api.logStart(id), '원본 바이트 및 타임스탬프 로그 저장');
-  const reconnectButton = button('연결 종료', () => view.state === 'connected' || view.state === 'connecting' ? api.disconnect(id) : reconnect(view));
+  const reconnectButton = button('연결 종료', () => connectionOpen(view) ? api.disconnect(id) : reconnect(view));
   const searchBox = document.createElement('input'); searchBox.className = 'search-box'; searchBox.placeholder = '출력 검색'; searchBox.ariaLabel = '터미널 출력 검색';
   const wrap = document.createElement('div'); wrap.className = 'terminal-wrap'; const host = document.createElement('div'); host.className = 'terminal-host'; const hex = document.createElement('pre'); hex.className = 'hex-view'; hex.hidden = true; wrap.append(host, hex);
   const message = document.createElement('div'); message.className = 'session-message'; message.textContent = '연결 준비 중';
   const sendbar = document.createElement('form'); sendbar.className = 'sendbar'; sendbar.hidden = profile.kind !== 'serial';
-  const view: View = { id, profile, label: profile.name, state: 'connecting', term, fit: fitAddon, search, pane, message, hex, hexMode: false, hexHistory: new HexHistory(), log: false, logButton, connectButton: reconnectButton, observer: new ResizeObserver(() => fit(view)), history: [], historyIndex: -1, historyDraft: '', searchInput: searchBox, searchCount: document.createElement('span'), searchOptions: { caseSensitive: false, regex: false }, highlightRows: new Map() };
+  const view: View = { id, profile, label: profile.name, state: 'connecting', term, fit: fitAddon, search, pane, message, hex, hexMode: false, hexHistory: new HexHistory(), log: false, logButton, connectButton: reconnectButton, observer: new ResizeObserver(() => fit(view)), history: [], historyIndex: -1, historyDraft: '', searchInput: searchBox, searchCount: document.createElement('span'), searchOptions: { caseSensitive: false, regex: false }, highlightRows: new Map(), filter, shareOutput: false };
   const searchBar = buildSearchBar(view, search);
+  searchBar.append(filter.toggle);
   toolbar.append(detail, searchBar, button('HEX', () => { view.hexMode = !view.hexMode; hex.hidden = !view.hexMode; scheduleHex(view); }), button('지우기', () => clearTerminal(view)), logButton);
   if (profile.kind === 'ssh') toolbar.append(button('SFTP', () => showFiles(view)));
   const sendToggle = button('송신', () => { sendbar.hidden = !sendbar.hidden; sendToggle.setAttribute('aria-pressed', String(!sendbar.hidden)); if (!sendbar.hidden) sendbar.querySelector('input')?.focus(); else term.focus(); });
@@ -730,7 +773,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
     sending = true; sendButton.disabled = true;
     void run(async () => { await send(view, bytes); recordHistory(view, text); command.value = ''; }).finally(() => { sending = false; sendButton.disabled = false; });
   });
-  pane.append(sendbar, message); element('workspace').append(pane); views.set(id, view); activeId = id; homeSelected = false; renderWorkspace(); term.open(host); view.observer.observe(wrap); fit(view);
+  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view); activeId = id; homeSelected = false; renderWorkspace(); term.open(host); view.observer.observe(wrap); fit(view);
   term.onScroll(() => scheduleHighlights(view));
   term.onResize(() => scheduleHighlights(view));
   // 전송 순서를 유지하고 실패한 명령을 재연결 후 재전송하지 않는다.
@@ -744,10 +787,14 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   term.focus();
   try { await api.connect(id, profile, credentials, term.cols, term.rows, showIpv4); }
   finally { delete credentials.password; delete credentials.passphrase; }
+  return id;
 }
 async function closeView(id: string): Promise<void> {
   const view = views.get(id); if (!view) return;
-  await api.disconnect(id); view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove(); views.delete(id);
+  await api.disconnect(id);
+  views.delete(id); view.filter.dispose();
+  await api.ai?.watch(id, false, view.label);
+  view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove();
   if (filesId === id) { filesId = undefined; sidebarMode('sessions'); }
   if (activeId === id) activeId = [...views.keys()].at(-1);
   if (secondaryId === id) secondaryId = undefined;
@@ -770,8 +817,106 @@ function renderWorkspace(): void {
     if (!view.pane.hidden) scheduleHighlights(view);
     tabs.append(renderTab(view, home));
   }
+  renderLiveOutput();
   element('session-count').textContent = `활성 연결 ${[...views.values()].filter(view => view.state === 'connected').length}`;
   requestAnimationFrame(() => { for (const view of views.values()) fit(view); });
+}
+function renderLiveOutput(): void {
+  const current = !homeSelected && activeId ? views.get(activeId) : undefined;
+  const toggle = element<HTMLButtonElement>('ai-watch');
+  const sharing = Boolean(current?.shareOutput);
+  toggle.textContent = sharing ? '새 출력 공유 중지' : '이 탭의 새 출력 공유';
+  toggle.setAttribute('aria-pressed', String(sharing));
+  toggle.disabled = liveOutputBusy || !current || (!sharing && current.state !== 'connected');
+  element('ai-watch-target').textContent = current?.label ?? '';
+}
+function renderWorkspaces(): void {
+  const list = element<HTMLSelectElement>('workspaces-list');
+  const current = list.value;
+  list.replaceChildren(new Option(workspaces.length ? '작업 공간 선택' : '저장된 작업 공간 없음', ''));
+  for (const workspace of workspaces) list.add(new Option(workspace.name, workspace.id));
+  if (workspaces.some(workspace => workspace.id === current)) list.value = current;
+  for (const id of ['workspace-open-saved', 'workspace-delete']) element<HTMLButtonElement>(id).disabled = !list.value;
+  element<HTMLButtonElement>('workspace-save').disabled = !views.size;
+}
+async function openWorkspaces(): Promise<void> {
+  if (workspaceBusy) return;
+  workspaces = await api.workspaces();
+  renderWorkspaces();
+  element<HTMLDialogElement>('workspaces-dialog').showModal();
+}
+function workspaceProfile(view: View): Profile {
+  return profileSchema.parse({ ...view.profile, name: view.label });
+}
+async function saveWorkspace(): Promise<void> {
+  const tabs = [...views.values()];
+  const active = Math.max(0, tabs.findIndex(view => view.id === activeId));
+  const secondary = tabs.findIndex(view => view.id === secondaryId);
+  const name = value('workspace-name').trim();
+  const previous = workspaces.find(workspace => workspace.name === name);
+  if (previous && !confirm(`“${name}” 작업 공간을 현재 배치로 덮어쓸까요?`)) return;
+  const workspace = workspaceSchema.parse({
+    id: previous?.id ?? crypto.randomUUID(), name, tabs: tabs.map(workspaceProfile), active,
+    secondary: secondary < 0 ? null : secondary,
+    secondaryFirst: secondary >= 0 && Boolean(tabs[secondary].pane.compareDocumentPosition(tabs[active].pane) & Node.DOCUMENT_POSITION_FOLLOWING)
+  });
+  workspaces = await api.saveWorkspace(workspace);
+  renderWorkspaces(); set('workspaces-list', workspace.id); renderWorkspaces();
+  toast(`“${workspace.name}” 작업 공간을 저장했습니다.`);
+}
+function restoreSsh(profile: Profile): Promise<string | undefined> {
+  showDialog('ssh', profile);
+  input('save-session').checked = false; input('save-session').disabled = true;
+  element<HTMLButtonElement>('save-only').disabled = true;
+  return new Promise(resolve => { workspaceConnection = resolve; });
+}
+async function restoreWorkspace(workspace: Workspace): Promise<void> {
+  if (workspaceBusy) return;
+  workspaceBusy = true;
+  element<HTMLDialogElement>('workspaces-dialog').close();
+  const restored: (string | undefined)[] = [];
+  try {
+    for (const profile of workspace.tabs) {
+      const existing = [...views.values()].find(view => connectionOpen(view) && !restored.includes(view.id)
+        && JSON.stringify(workspaceProfile(view)) === JSON.stringify(profileSchema.parse(profile)));
+      try {
+        restored.push(existing?.id ?? (profile.kind === 'ssh' ? await restoreSsh(profile) : await connect(profile, {})));
+      } catch (error) {
+        restored.push(undefined);
+        toast((error as Error).message);
+      }
+    }
+    const ids = restored.filter((id): id is string => Boolean(id && views.has(id)));
+    if (ids.length) {
+      const main = restored[workspace.active];
+      activeId = main && views.has(main) ? main : ids[0];
+      const secondary = workspace.secondary === null ? undefined : restored[workspace.secondary];
+      secondaryId = secondary && secondary !== activeId && views.has(secondary) ? secondary : undefined;
+      if (secondaryId) {
+        const primaryPane = views.get(activeId)!.pane;
+        const secondaryPane = views.get(secondaryId)!.pane;
+        const first = workspace.secondaryFirst ? secondaryPane : primaryPane;
+        const last = workspace.secondaryFirst ? primaryPane : secondaryPane;
+        if (first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING) element('workspace').insertBefore(first, last);
+      }
+      homeSelected = false;
+      reorderViews([...ids, ...[...views.keys()].filter(id => !ids.includes(id))]);
+    }
+    toast(`“${workspace.name}” 탭 ${ids.length}/${workspace.tabs.length}개 복원`);
+  } finally { workspaceBusy = false; }
+}
+async function toggleLiveOutput(): Promise<void> {
+  const view = !homeSelected && activeId ? views.get(activeId) : undefined;
+  if (!api.ai || !view || liveOutputBusy) return;
+  liveOutputBusy = true; renderLiveOutput();
+  try {
+    const enabled = !view.shareOutput;
+    const result = await api.ai.watch(view.id, enabled, view.label);
+    if (!views.has(view.id) && enabled) await api.ai.watch(view.id, false, view.label);
+    else view.shareOutput = enabled && result.enabled && !element('ai-sharing').hidden;
+  } finally {
+    liveOutputBusy = false; renderWorkspace();
+  }
 }
 function sidebarExpanded(expanded: boolean): void {
   document.body.classList.toggle('sidebar-collapsed', !expanded);
@@ -790,7 +935,7 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
   if (!view || view.profile.kind !== 'ssh' || view.state !== 'connected') throw new Error('먼저 SSH 세션을 연결하세요.');
   filesId = view.id; sidebarMode('files'); element('files-session').textContent = `${view.profile.username}@${view.profile.host}`; await loadFiles('.');
 }
-function local(showIpv4 = false): Promise<void> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
+function local(showIpv4 = false): Promise<string> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
 function split(): void { if (views.size < 2) return; homeSelected = false; secondaryId = secondaryId ? undefined : [...views.keys()].find(id => id !== activeId); renderWorkspace(); }
 function aiTarget(label: string, requireNamed = false): View {
   const matches = label ? [...views.values()].filter(view => view.label === label) : [];
@@ -857,7 +1002,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'disconnect': await api.disconnect(aiTarget(target, true).id); break;
     case 'reconnect': {
       const view = terminal!;
-      if (view.state === 'connected' || view.state === 'connecting') throw new Error('이미 연결된 탭입니다.');
+      if (connectionOpen(view)) throw new Error('이미 연결 중인 탭입니다.');
       await reconnect(view); break;
     }
     case 'clear_terminal': clearTerminal(terminal!); break;
@@ -927,6 +1072,9 @@ if (api.ai) mountAiPanel(api.ai, () => {
     if (terminal && (views.get(terminal.id) !== terminal || terminal.label !== request.target)) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
     return executeAiAction(request, terminal, savedProfile);
   } };
+}, enabled => {
+  if (!enabled) for (const view of views.values()) view.shareOutput = false;
+  renderWorkspace();
 });
 let filesRequest = 0;
 async function loadFiles(directory: string): Promise<void> {
@@ -964,7 +1112,11 @@ function onEvent(event: AppEvent): void {
     scheduleHex(view);
     scheduleHighlights(view);
   } else if (event.type === 'state') {
-    view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = event.state === 'connected' || event.state === 'connecting' ? '연결 종료' : '다시 연결'; view.logButton.disabled = event.state !== 'connected';
+    view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? '연결 종료' : '다시 연결'; view.logButton.disabled = !view.log && event.state !== 'connected';
+    if (view.profile.kind === 'serial' && event.port) {
+      const detail = view.pane.querySelector<HTMLElement>('.details')!;
+      detail.textContent = description({ ...view.profile, path: event.port }); detail.title = detail.textContent;
+    }
     element('status').textContent = `${view.label} · ${event.message}`; renderWorkspace();
   } else if (event.type === 'log') {
     view.log = event.active; view.logButton.textContent = event.active ? '● 로그 종료' : '○ 로그'; view.logButton.classList.toggle('recording', event.active); view.logButton.title = event.message; view.message.textContent = event.message; view.message.hidden = event.active || event.message === '로그 저장 종료';
@@ -980,6 +1132,7 @@ function onEvent(event: AppEvent): void {
 }
 api.onEvent(onEvent);
 api.onTheme(applyTheme);
+element('ai-watch').addEventListener('click', () => { void run(toggleLiveOutput); });
 element('customize-home').addEventListener('click', showHomeAppearance);
 for (const id of ['home-appearance-close', 'home-appearance-cancel']) element(id).addEventListener('click', () => { if (!homeSaving) element<HTMLDialogElement>('home-appearance-dialog').close(); });
 element('home-appearance-dialog').addEventListener('cancel', event => { if (homeSaving) event.preventDefault(); });
@@ -1033,7 +1186,25 @@ element('home-tab').addEventListener('click', () => { homeSelected = true; sideb
 element('refresh-ports').addEventListener('click', () => { void run(refreshPorts); });
 input('profile-filter').addEventListener('input', renderProfiles);
 element('dialog-close').addEventListener('click', () => element<HTMLDialogElement>('connection-dialog').close());
-element<HTMLDialogElement>('connection-dialog').addEventListener('close', () => { input('ssh-password').value = ''; input('ssh-passphrase').value = ''; });
+element<HTMLDialogElement>('connection-dialog').addEventListener('close', event => {
+  if ((event.currentTarget as HTMLDialogElement).open) return;
+  input('ssh-password').value = ''; input('ssh-passphrase').value = '';
+  const finish = workspaceConnection; workspaceConnection = undefined; finish?.();
+});
+element('workspaces-open').addEventListener('click', () => { void run(openWorkspaces); });
+element('workspaces-close').addEventListener('click', () => element<HTMLDialogElement>('workspaces-dialog').close());
+element('workspaces-list').addEventListener('change', renderWorkspaces);
+element('workspaces-form').addEventListener('submit', event => { event.preventDefault(); void run(saveWorkspace); });
+element('workspace-open-saved').addEventListener('click', () => {
+  const workspace = workspaces.find(item => item.id === value('workspaces-list'));
+  if (workspace) void run(() => restoreWorkspace(workspace));
+});
+element('workspace-delete').addEventListener('click', () => { void run(async () => {
+  const workspace = workspaces.find(item => item.id === value('workspaces-list'));
+  if (workspace && confirm(`“${workspace.name}” 작업 공간을 삭제할까요?`)) {
+    workspaces = await api.deleteWorkspace(workspace.id); renderWorkspaces();
+  }
+}); });
 element('ssh-auth').addEventListener('change', authFields);
 element('choose-key').addEventListener('click', () => { void run(async () => { const key = await api.chooseKey(); if (key) set('ssh-key', key); }); });
 element('connection-form').addEventListener('submit', event => { event.preventDefault(); void submit(true); });
@@ -1046,7 +1217,7 @@ element('files-up').addEventListener('click', () => { void run(() => loadFiles(`
 element('files-upload').addEventListener('click', () => { if (filesId) void run(() => api.upload(filesId!, value('remote-path'))); });
 api.onMenu(action => {
   const current = activeId ? views.get(activeId) : undefined;
-  const controls = { serial: 'new-serial', ssh: 'new-ssh', local: 'new-local', 'local-profile': 'new-local-profile', home: 'home-tab', sessions: 'show-sessions', split: 'split', files: 'toolbar-files', log: 'toolbar-log', refresh: 'refresh-ports' };
+  const controls = { serial: 'new-serial', ssh: 'new-ssh', local: 'new-local', 'local-profile': 'new-local-profile', home: 'home-tab', sessions: 'show-sessions', workspaces: 'workspaces-open', split: 'split', files: 'toolbar-files', log: 'toolbar-log', refresh: 'refresh-ports' };
   if (action === 'palette') openCommandPalette();
   else if (action === 'display') openTerminalSettings();
   else if (action in controls) element(controls[action as keyof typeof controls]).click();

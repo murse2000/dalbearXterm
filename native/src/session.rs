@@ -1,5 +1,6 @@
 use crate::{
     App, emit,
+    mcp::Bridge,
     session_log::SessionLog,
     settings::{flag, number, string},
 };
@@ -30,7 +31,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use windows_sys::Win32::Devices::Communication::{DCB, GetCommState, SetCommState};
 
-type Request = (Operation, oneshot::Sender<Result<()>>);
+type Request = (Operation, oneshot::Sender<Result<()>>, usize);
 pub enum Operation {
     Write(Vec<u8>),
     Resize(u16, u16),
@@ -42,16 +43,18 @@ pub struct Session {
     pub stop: CancellationToken,
     pub done: CancellationToken,
     pub connected: AtomicBool,
+    generation: AtomicUsize,
     tx: mpsc::Sender<Request>,
     pending: AtomicUsize,
     drained: Notify,
     log: Mutex<Option<SessionLog>>,
+    mcp: Arc<Bridge>,
     ssh: OnceLock<client::Handle<HostCheck>>,
     sftp: OnceCell<Arc<SftpSession>>,
 }
 
 impl Session {
-    pub fn new(id: String) -> (Arc<Self>, mpsc::Receiver<Request>) {
+    pub fn new(id: String, mcp: Arc<Bridge>) -> (Arc<Self>, mpsc::Receiver<Request>) {
         let (tx, rx) = mpsc::channel(16);
         (
             Arc::new(Self {
@@ -60,9 +63,11 @@ impl Session {
                 stop: CancellationToken::new(),
                 done: CancellationToken::new(),
                 connected: AtomicBool::new(false),
+                generation: AtomicUsize::new(0),
                 pending: AtomicUsize::new(0),
                 drained: Notify::new(),
                 log: Mutex::new(None),
+                mcp,
                 ssh: OnceLock::new(),
                 sftp: OnceCell::new(),
             }),
@@ -116,6 +121,7 @@ impl Session {
             return;
         }
         if received {
+            self.mcp.capture(&self.id, data);
             let mut log = self.log.lock().unwrap();
             if let Some(error) = log.as_mut().and_then(|log| log.write(data).err()) {
                 *log = None;
@@ -144,6 +150,7 @@ impl Session {
     }
 
     pub async fn apply(&self, operation: Operation) -> Result<()> {
+        let generation = self.generation.load(Relaxed);
         ensure!(
             self.connected.load(Relaxed) && !self.stop.is_cancelled(),
             "연결된 세션이 아닙니다."
@@ -151,7 +158,7 @@ impl Session {
         let (tx, rx) = oneshot::channel();
         tokio::select! {
             _ = self.stop.cancelled() => bail!("연결이 종료되었습니다."),
-            result = async { self.tx.send((operation, tx)).await?; rx.await? } => result,
+            result = async { self.tx.send((operation, tx, generation)).await?; rx.await? } => result,
         }
     }
 
@@ -180,8 +187,10 @@ pub fn ports() -> Result<Value> {
                 if let Some(manufacturer) = usb.manufacturer {
                     value["manufacturer"] = json!(manufacturer);
                 }
-                if let Some(serial) = usb.serial_number {
+                if let Some(serial) = usb.serial_number.filter(|value| !value.trim().is_empty()) {
                     value["serialNumber"] = json!(serial);
+                    value["usbDevice"] =
+                        json!({"vid": usb.vid, "pid": usb.pid, "serialNumber": serial});
                 }
             }
             value
@@ -386,7 +395,7 @@ async fn ssh(
                 Some(ChannelMsg::Close | ChannelMsg::Eof) | None => break,
                 _ => {},
             },
-            Some((op, reply)) = rx.recv() => {
+            Some((op, reply, _)) = rx.recv() => {
                 let result = tokio::select! {
                     _ = session.stop.cancelled() => break,
                     result = async { match op {
@@ -423,8 +432,7 @@ async fn wait_ssh_success(channel: &mut russh::Channel<client::Msg>) -> Result<(
     }
 }
 
-fn open_serial(profile: &Value) -> Result<serialport::COMPort> {
-    let name = string(profile, "path", 1, 256)?;
+fn open_serial(profile: &Value, name: &str) -> Result<serialport::COMPort> {
     let baud = number(profile, "baudRate", 50, 4_000_000)? as u32;
     let bits = match number(profile, "dataBits", 5, 8)? {
         5 => DataBits::Five,
@@ -484,14 +492,61 @@ fn open_serial(profile: &Value) -> Result<serialport::COMPort> {
     Ok(port)
 }
 
+fn matching_serial_port(device: &Value, ports: &Value) -> Result<Option<String>> {
+    let mut matches = ports
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|port| &port["usbDevice"] == device);
+    let path = matches.next().and_then(|port| port["path"].as_str());
+    ensure!(
+        matches.next().is_none(),
+        "같은 USB 식별자가 여러 포트에 있습니다. 포트를 직접 선택하세요."
+    );
+    Ok(path.map(str::to_owned))
+}
+
+#[cfg(test)]
+#[test]
+fn reconnect_matches_the_same_usb_device_on_a_new_port() {
+    let device = json!({"vid": 1, "pid": 2, "serialNumber": "board-a"});
+    let other = json!({"vid": 1, "pid": 2, "serialNumber": "board-b"});
+    let ports = json!([
+        {"path":"COM3", "usbDevice":other},
+        {"path":"COM7", "usbDevice":device}
+    ]);
+    assert_eq!(
+        matching_serial_port(&device, &ports).unwrap().as_deref(),
+        Some("COM7")
+    );
+    assert_eq!(
+        matching_serial_port(&device, &json!([{"path":"COM3"}])).unwrap(),
+        None
+    );
+    let duplicate = json!([
+        {"path":"COM7", "usbDevice":device},
+        {"path":"COM8", "usbDevice":device}
+    ]);
+    assert!(matching_serial_port(&device, &duplicate).is_err());
+}
+
 fn run_serial(
     session: Arc<Session>,
     profile: Value,
     mut rx: mpsc::Receiver<Request>,
     ready: oneshot::Sender<Result<()>>,
 ) -> Result<()> {
-    let mut port = match open_serial(&profile) {
-        Ok(port) => port,
+    let device = profile.get("usbDevice");
+    let initial = (|| -> Result<_> {
+        let path = match device {
+            Some(device) => matching_serial_port(device, &ports()?)?
+                .context("저장된 USB 장치를 찾을 수 없습니다. 포트를 확인하세요.")?,
+            None => string(&profile, "path", 1, 256)?.to_owned(),
+        };
+        Ok((open_serial(&profile, &path)?, path))
+    })();
+    let (mut port, mut path) = match initial {
+        Ok(connection) => connection,
         Err(error) => {
             let _ = ready.send(Err(anyhow::anyhow!(error.to_string())));
             return Err(error);
@@ -500,16 +555,80 @@ fn run_serial(
     if session.stop.is_cancelled() {
         return Ok(());
     }
-    connected(&session, ready);
     let runtime = tokio::runtime::Handle::current();
+    session.connected.store(true, Relaxed);
+    emit(
+        json!({"kind":"event","event":{"type":"state","id":session.id,"state":"connected","message":"연결됨","port":path}}),
+    );
+    let _ = ready.send(Ok(()));
+    loop {
+        let result = serial_io(&session, &profile, &mut port, &mut rx, &runtime);
+        session.connected.store(false, Relaxed);
+        if session.stop.is_cancelled() || result.is_ok() {
+            return Ok(());
+        }
+        let Some(device) = device else {
+            return result;
+        };
+        drop(port);
+        session.state("reconnecting", "USB 장치 다시 연결 대기 중");
+        loop {
+            while let Ok((_, reply, _)) = rx.try_recv() {
+                let _ = reply.send(Err(anyhow::anyhow!("USB 장치 연결이 끊어졌습니다.")));
+            }
+            let stopped = runtime.block_on(async {
+                tokio::select! {
+                    _ = session.stop.cancelled() => true,
+                    _ = tokio::time::sleep(Duration::from_secs(1)) => false,
+                }
+            });
+            if stopped || session.stop.is_cancelled() {
+                return Ok(());
+            }
+            let Ok(available) = ports() else {
+                continue;
+            };
+            let Some(next) = matching_serial_port(device, &available)? else {
+                continue;
+            };
+            let Ok(reopened) = open_serial(&profile, &next) else {
+                continue;
+            };
+            port = reopened;
+            path = next;
+            break;
+        }
+        if session.stop.is_cancelled() {
+            return Ok(());
+        }
+        // 끊어지기 전에 대기하던 송신 요청을 새 연결에서 실행하지 않는다.
+        session.generation.fetch_add(1, Relaxed);
+        session.connected.store(true, Relaxed);
+        emit(
+            json!({"kind":"event","event":{"type":"state","id":session.id,"state":"connected","message":"다시 연결됨","port":path}}),
+        );
+    }
+}
+
+fn serial_io(
+    session: &Session,
+    profile: &Value,
+    port: &mut serialport::COMPort,
+    rx: &mut mpsc::Receiver<Request>,
+    runtime: &tokio::runtime::Handle,
+) -> Result<()> {
     let mut buf = [0; 32768];
     while !session.stop.is_cancelled() {
-        while let Ok((operation, reply)) = rx.try_recv() {
+        while let Ok((operation, reply, generation)) = rx.try_recv() {
             let result = (|| -> Result<()> {
+                ensure!(
+                    generation == session.generation.load(Relaxed),
+                    "USB 장치 연결이 변경되었습니다."
+                );
                 match operation {
                     Operation::Write(data) => {
                         port.write_all(&data)?;
-                        if flag(&profile, "localEcho")? {
+                        if flag(profile, "localEcho")? {
                             runtime.block_on(session.output(&data, false));
                         }
                     }
@@ -604,7 +723,7 @@ async fn local(
         tokio::select! {
             _ = session.stop.cancelled() => { let _ = child.kill(); break; },
             chunk = output.recv() => match chunk { Some(chunk) => session.output(&chunk, true).await, None => break },
-            Some((op, reply)) = rx.recv() => {
+            Some((op, reply, _)) = rx.recv() => {
                 let result = match op {
                     Operation::Write(data) => writer.write_all(&data).map_err(Into::into),
                     Operation::Resize(cols, rows) => pair.master.resize(size(cols, rows)),

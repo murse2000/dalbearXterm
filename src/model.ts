@@ -2,12 +2,22 @@ import { z } from 'zod';
 import type { AiApi } from './ai-panel';
 
 const base = { id: z.uuid(), name: z.string().trim().min(1).max(100) };
+const usbDeviceSchema = z.object({ vid: z.number().int().min(0).max(65535), pid: z.number().int().min(0).max(65535), serialNumber: z.string().min(1).max(256) });
+export type UsbDevice = z.infer<typeof usbDeviceSchema>;
 export const profileSchema = z.discriminatedUnion('kind', [
-  z.object({ ...base, kind: z.literal('serial'), path: z.string().min(1).max(256), baudRate: z.number().int().min(50).max(4000000), dataBits: z.union([z.literal(5), z.literal(6), z.literal(7), z.literal(8)]), stopBits: z.union([z.literal(1), z.literal(1.5), z.literal(2)]), parity: z.enum(['none', 'even', 'odd', 'mark', 'space']), flowControl: z.enum(['none', 'hardware', 'software']), localEcho: z.boolean(), eol: z.enum(['none', 'cr', 'lf', 'crlf']) }),
+  z.object({ ...base, kind: z.literal('serial'), path: z.string().min(1).max(256), baudRate: z.number().int().min(50).max(4000000), dataBits: z.union([z.literal(5), z.literal(6), z.literal(7), z.literal(8)]), stopBits: z.union([z.literal(1), z.literal(1.5), z.literal(2)]), parity: z.enum(['none', 'even', 'odd', 'mark', 'space']), flowControl: z.enum(['none', 'hardware', 'software']), localEcho: z.boolean(), eol: z.enum(['none', 'cr', 'lf', 'crlf']), usbDevice: usbDeviceSchema.optional() }),
   z.object({ ...base, kind: z.literal('ssh'), host: z.string().trim().min(1).max(253), port: z.number().int().min(1).max(65535), username: z.string().min(1).max(128), auth: z.enum(['key', 'password']), privateKeyPath: z.string().max(4096) }),
   z.object({ ...base, kind: z.literal('local'), startupScript: z.string().max(4096).regex(/^[a-z]:[\\/][^\x00-\x1f]+\.ps1$/i, 'PowerShell 스크립트의 전체 .ps1 경로를 입력하세요.').optional() })
 ]);
 export type Profile = z.infer<typeof profileSchema>;
+export const workspaceSchema = z.object({
+  ...base,
+  tabs: z.array(profileSchema).min(1).max(50),
+  active: z.number().int().nonnegative(),
+  secondary: z.number().int().nonnegative().nullable(),
+  secondaryFirst: z.boolean().optional()
+}).refine(workspace => workspace.active < workspace.tabs.length && (workspace.secondary === null || (workspace.secondary < workspace.tabs.length && workspace.secondary !== workspace.active)), '작업 공간의 탭 배치를 확인하세요.');
+export type Workspace = z.infer<typeof workspaceSchema>;
 export type SerialProfile = Extract<Profile, { kind: 'serial' }>;
 export type SSHProfile = Extract<Profile, { kind: 'ssh' }>;
 export const credentialsSchema = z.object({ password: z.string().max(4096).optional(), passphrase: z.string().max(4096).optional() });
@@ -51,15 +61,15 @@ export const highlightSchema = z.object({
   enabled: z.boolean()
 });
 export type Highlight = z.infer<typeof highlightSchema>;
-export type ConnectionState = 'connecting' | 'connected' | 'disconnected' | 'error';
+export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
 export type AppEvent =
   | { type: 'data'; id: string; bytes: Uint8Array }
-  | { type: 'state'; id: string; state: ConnectionState; message: string }
+  | { type: 'state'; id: string; state: ConnectionState; message: string; port?: string }
   | { type: 'log'; id: string; active: boolean; message: string }
   | { type: 'transfer'; id: string; transferId: string; bytes: number; total: number; state: 'running' | 'completed' | 'cancelled' | 'error'; message: string };
 export interface RemoteEntry { name: string; directory: boolean; size: number; modified: number; }
-export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; }
-export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark';
+export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; usbDevice?: UsbDevice; }
+export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark';
 export interface Api {
   ai?: AiApi;
   homeAppearance(): Promise<HomeAppearance>;
@@ -75,6 +85,9 @@ export interface Api {
   profiles(): Promise<Profile[]>;
   saveProfile(profile: Profile): Promise<Profile[]>;
   deleteProfile(id: string): Promise<Profile[]>;
+  workspaces(): Promise<Workspace[]>;
+  saveWorkspace(workspace: Workspace): Promise<Workspace[]>;
+  deleteWorkspace(id: string): Promise<Workspace[]>;
   ports(): Promise<PortInfo[]>;
   connect(id: string, profile: Profile, credentials: Credentials, cols: number, rows: number, showIpv4?: boolean): Promise<void>;
   disconnect(id: string): Promise<void>;

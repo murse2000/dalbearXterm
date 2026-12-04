@@ -28,7 +28,7 @@ impl Store {
         );
         let defaults = json!({
             "theme": "light", "home": {"background": null, "logoDataUrl": null},
-            "commands": [], "highlights": [], "display": {
+            "commands": [], "highlights": [], "workspaces": [], "display": {
                 "fontFamily": "Cascadia Mono, Consolas, \"Malgun Gothic\", monospace", "fontSize": 13,
                 "lineHeight": 1.15, "cursorStyle": "block", "cursorBlink": true, "scrollback": 5000
             }
@@ -37,7 +37,12 @@ impl Store {
         for (key, value) in defaults.as_object().unwrap() {
             object.entry(key.clone()).or_insert_with(|| value.clone());
         }
-        for (field, maximum) in [("profiles", 1000), ("commands", 500), ("highlights", 100)] {
+        for (field, maximum) in [
+            ("profiles", 1000),
+            ("commands", 500),
+            ("highlights", 100),
+            ("workspaces", 50),
+        ] {
             let items = data[field].as_array_mut().context("설정 목록 형식 오류")?;
             ensure!(items.len() <= maximum, "설정 목록 한도 초과");
             for item in items {
@@ -217,6 +222,38 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
             choice(&v["eol"], &["none", "cr", "lf", "crlf"])?;
             &["id", "name", "body", "mode", "eol"]
         }
+        "workspaces" => {
+            name_and_id(&mut v)?;
+            let tabs = v["tabs"]
+                .as_array_mut()
+                .context("작업 공간 탭을 확인하세요.")?;
+            ensure!(
+                (1..=50).contains(&tabs.len()),
+                "작업 공간은 탭을 1~50개 저장할 수 있습니다."
+            );
+            for tab in tabs.iter_mut() {
+                *tab = clean("profiles", tab.take())?;
+            }
+            let last = tabs.len() as u64 - 1;
+            let active = number(&v, "active", 0, last)?;
+            if !v["secondary"].is_null() {
+                ensure!(
+                    number(&v, "secondary", 0, last)? != active,
+                    "작업 공간의 분할 탭을 확인하세요."
+                );
+            }
+            if v.get("secondaryFirst").is_some() {
+                flag(&v, "secondaryFirst")?;
+            }
+            &[
+                "id",
+                "name",
+                "tabs",
+                "active",
+                "secondary",
+                "secondaryFirst",
+            ]
+        }
         "profiles" => {
             name_and_id(&mut v)?;
             match choice(&v["kind"], &["serial", "ssh", "local"])? {
@@ -232,6 +269,13 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                     choice(&v["flowControl"], &["none", "hardware", "software"])?;
                     choice(&v["eol"], &["none", "cr", "lf", "crlf"])?;
                     flag(&v, "localEcho")?;
+                    if let Some(usb) = v.get("usbDevice") {
+                        v["usbDevice"] = json!({
+                            "vid": number(usb, "vid", 0, 65535)?,
+                            "pid": number(usb, "pid", 0, 65535)?,
+                            "serialNumber": string(usb, "serialNumber", 1, 256)?
+                        });
+                    }
                     &[
                         "id",
                         "name",
@@ -243,6 +287,7 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                         "parity",
                         "flowControl",
                         "eol",
+                        "usbDevice",
                         "localEcho",
                     ]
                 }

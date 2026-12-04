@@ -39,9 +39,8 @@ impl SessionLog {
 
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.raw.write_all(bytes)?;
-        let mut plain = PlainText(String::new());
-        self.parser.advance(&mut plain, bytes);
-        for line in plain.0.split_inclusive('\n') {
+        let plain = terminal_text(&mut self.parser, bytes);
+        for line in plain.split_inclusive('\n') {
             if self.line_start {
                 write!(
                     self.text,
@@ -60,6 +59,12 @@ impl SessionLog {
         let text = self.text.flush();
         raw.and(text)
     }
+}
+
+pub fn terminal_text(parser: &mut Parser, bytes: &[u8]) -> String {
+    let mut plain = PlainText(String::new());
+    parser.advance(&mut plain, bytes);
+    plain.0
 }
 
 struct PlainText(String);

@@ -12,7 +12,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
   const card = page.locator('#ai-requests .ai-request');
   await client.connect(transport);
   try {
-    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_shared_output', 'request_app_action']);
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_shared_output', 'read_live_output', 'request_app_action']);
     assert.equal((await call('read_shared_output')).isError, true);
     await page.locator('#ai-toggle').click(); await page.locator('#ai-power').click();
     await page.locator('#ai-sharing').waitFor();
@@ -74,6 +74,28 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await card.getByRole('button', { name: '승인하고 전송' }).click();
     assert.equal((await result(keySent)).accepted, true);
     await page.waitForFunction(() => window.__received.includes('수신: \r'));
+
+    assert.deepEqual((await result(call('read_live_output'))).tabs, []);
+    await page.locator('#ai-watch').click();
+    await page.locator('#ai-watch[aria-pressed="true"]').waitFor();
+    const [sharedTab] = (await result(call('read_live_output'))).tabs;
+    assert.equal(sharedTab.title, label);
+    assert.equal((await result(call('read_live_output', { tabId: sharedTab.tabId }))).text, '');
+    await page.getByRole('button', { name: '실시간 로그 필터' }).click();
+    const liveSent = request('send_text', { target: label, value: 'ERROR DALBEAR_LIVE_TEST', eol: 'crlf' });
+    await card.getByRole('button', { name: '승인하고 전송' }).click();
+    assert.equal((await result(liveSent)).accepted, true);
+    const match = page.locator('.log-filter-results button').filter({ hasText: 'DALBEAR_LIVE_TEST' });
+    await match.click();
+    assert.ok(await page.evaluate(() => document.activeElement.classList.contains('xterm-helper-textarea')));
+    const live = await result(call('read_live_output', { tabId: sharedTab.tabId }));
+    assert.match(live.text, /ERROR DALBEAR_LIVE_TEST/);
+    assert.doesNotMatch(live.text, /DALBEAR_MCP_SEND_OK/);
+    assert.equal((await result(call('read_live_output', { tabId: sharedTab.tabId, cursor: live.nextCursor }))).text, '');
+    await page.locator('#ai-watch').click();
+    await page.locator('#ai-watch[aria-pressed="false"]').waitFor();
+    assert.equal((await call('read_live_output', { tabId: sharedTab.tabId })).isError, true);
+    await page.getByRole('button', { name: '실시간 로그 필터' }).click();
 
     assert.equal((await result(request('home'))).accepted, true);
     await page.locator('#empty').waitFor();

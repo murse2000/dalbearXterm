@@ -13,6 +13,7 @@ export interface AiApi {
   status(): Promise<AiStatus>;
   enable(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
+  watch(id: string, enabled: boolean, title: string): Promise<AiStatus>;
   claim(id: string, immediate: boolean): Promise<boolean>;
   resolve(id: string, accepted: boolean, message: string, output?: string): Promise<AiStatus>;
   onRequest(listener: (request: AiRequest | { id: string }) => void): void;
@@ -34,7 +35,7 @@ export const aiLabels: Record<string, string> = {
   read_output: '최근 터미널 출력 공유', send_key: '터미널 키 전송', send_hex: 'HEX 바이트 전송'
 };
 
-export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { destination?: string; preview?: string; execute(): Promise<AiResult> }): void {
+export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { destination?: string; preview?: string; execute(): Promise<AiResult> }, onEnabled: (enabled: boolean) => void): void {
   const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = find('ai-panel');
   const toggle = find<HTMLButtonElement>('ai-toggle');
@@ -61,6 +62,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     status.textContent = enabled ? 'MCP 연결 허용 중 · 화면 조작과 로컬 IP 조회 즉시 실행' : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
+    onEnabled(enabled);
   }
   async function run(action: () => Promise<void>) {
     try { await action(); } catch (error) { status.textContent = (error as Error).message; }

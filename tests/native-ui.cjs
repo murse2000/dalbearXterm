@@ -71,7 +71,27 @@ async function freePort() {
           await page.locator('#new-ssh').click(); await page.screenshot({ path: path.join(root, 'theme-dark-connection.png') }); await page.locator('#dialog-close').click();
           await page.locator('#new-local').click(); await page.waitForFunction(() => document.querySelector('#session-count').textContent.includes('1'));
           assert.equal(await page.locator('.xterm-rows').evaluate(node => getComputedStyle(node).color), 'rgb(220, 229, 239)', '다크 테마에서 새로 연 터미널도 같은 팔레트를 사용해야 합니다.');
-        } else if (index === 1) await selectTheme('light');
+          await page.locator('.tab').first().press('F2');
+          await page.locator('.tab-rename').fill('작업 공간 첫 탭');
+          await page.locator('.tab-rename').press('Enter');
+          await page.locator('#new-local').click();
+          await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2);
+          await page.locator('#split').click();
+          await page.locator('#show-sessions').click();
+          await page.locator('#workspaces-open').click();
+          await page.locator('#workspace-name').fill('재실행 배치 검증');
+          await page.locator('#workspace-save').click();
+          await page.locator('#workspaces-list option').filter({ hasText: '재실행 배치 검증' }).waitFor({ state: 'attached' });
+          await page.locator('#workspaces-close').click();
+        } else if (index === 1) {
+          await selectTheme('light');
+          await page.locator('#workspaces-open').click();
+          await page.locator('#workspaces-list').selectOption({ label: '재실행 배치 검증' });
+          await page.locator('#workspace-open-saved').click();
+          await page.waitForFunction(() => document.querySelectorAll('.session-pane:not([hidden])').length === 2);
+          assert.deepEqual(await page.locator('.tab-name').allTextContents(), ['작업 공간 첫 탭', '로컬 PowerShell']);
+          assert.equal(await page.locator('.tab.active .tab-name').textContent(), '로컬 PowerShell');
+        }
         for (let click = 0; click < 3; click++) {
           const start = performance.now(); await page.locator('#new-ssh').click(); await page.waitForFunction(() => document.querySelector('#connection-dialog').open);
           report.uiClickMs.push(performance.now() - start); await page.locator('#dialog-close').click();
@@ -143,6 +163,16 @@ async function freePort() {
         const openToggles = page.locator('.session-pane:not([hidden]) .session-toolbar button[aria-pressed="true"]');
         while (await openToggles.count()) await openToggles.first().click();
         await page.setViewportSize({ width: 1024, height: 640 });
+        const addTab = page.locator('#tab-add');
+        assert.ok(await addTab.evaluate(button => {
+          const bar = button.parentElement.getBoundingClientRect();
+          const bounds = button.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(button);
+          const glyph = text.getBoundingClientRect();
+          return bounds.left >= bar.left && bounds.right <= bar.right && bounds.top >= bar.top && bounds.bottom <= bar.bottom
+            && glyph.top >= bounds.top && glyph.bottom <= bounds.bottom;
+        }), '새 연결 버튼과 + 기호가 탭 바 안에 표시되어야 합니다.');
         assert.ok(await page.evaluate(() => [...document.querySelectorAll('.session-pane:not([hidden])')].every(pane => {
           const bounds = pane.getBoundingClientRect(); const toolbar = pane.querySelector('.session-toolbar');
           return toolbar.getBoundingClientRect().height <= 28 && [...toolbar.querySelectorAll('button')].every(button => button.getBoundingClientRect().right <= bounds.right);

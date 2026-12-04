@@ -33,7 +33,7 @@
       <input id="profile-filter" class="filter" placeholder="세션 검색…" aria-label="저장된 세션 검색">
       <div id="profiles" class="profile-list"></div>
       <div class="port-box"><div class="sidebar-heading"><span>연결 가능한 COM 포트</span></div><div id="ports"></div></div>
-      <div class="sidebar-footer"><span class="live-dot"></span>로컬 작업 공간<span>v__APP_VERSION__</span></div>
+      <div class="sidebar-footer"><button id="workspaces-open" type="button">작업 공간</button><span>v__APP_VERSION__</span></div>
       </div>
       <aside id="files-panel" class="files-panel" hidden>
         <div class="sidebar-heading"><span>SFTP 파일</span><button id="files-close" class="icon-button" title="파일 패널 닫기">×</button></div>
@@ -44,7 +44,7 @@
       </aside>
     </aside>
     <main>
-      <nav class="workspace-bar"><button id="home-tab" class="home-tab" title="시작 화면">⌂</button><div id="tabs" class="tabs"></div><button id="tab-add" class="tab-add" title="새 연결">＋</button><div class="status-bar"><span id="status">연결할 장비를 선택하세요.</span><span id="session-count">활성 연결 0</span></div><button id="ai-toggle" type="button" aria-controls="ai-panel" aria-expanded="false" title="AI 작업 영역" hidden>AI</button></nav>
+      <nav class="workspace-bar"><button id="home-tab" class="home-tab" title="시작 화면">⌂</button><div id="tabs" class="tabs"></div><button id="tab-add" class="tab-add" type="button" title="새 연결" aria-label="새 연결">+</button><div class="status-bar"><span id="status">연결할 장비를 선택하세요.</span><span id="session-count">활성 연결 0</span></div><button id="ai-toggle" type="button" aria-controls="ai-panel" aria-expanded="false" title="AI 작업 영역" hidden>AI</button></nav>
       <div class="work-area"><div class="work-surface">
       <section id="empty" class="empty-state">
         <button id="customize-home" class="home-customize" type="button" disabled>홈 꾸미기</button>
@@ -63,6 +63,7 @@
         <div class="ai-actions"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button></div>
         <p id="ai-status" role="status">MCP 꺼짐</p>
         <section id="ai-sharing" hidden>
+          <div class="ai-live"><button id="ai-watch" type="button" disabled>이 탭의 새 출력 공유</button><span id="ai-watch-target"></span></div>
           <button id="ai-capture" type="button">터미널 선택 가져오기</button>
           <textarea id="ai-selection" aria-label="공유할 터미널 출력" maxlength="16000" rows="3" placeholder="공유 전에 내용을 확인하세요."></textarea>
           <div class="ai-actions"><button id="ai-share" type="button">출력 공유</button><button id="ai-clear" type="button">공유 지우기</button></div>
@@ -82,7 +83,7 @@
         <div class="form-row"><label>COM 포트<select id="serial-port" required></select></label><label>전송 속도 (bps)<input id="baud-rate" type="number" value="115200" min="50" max="4000000" required list="baud-rates"><datalist id="baud-rates"><option value="9600"><option value="57600"><option value="115200"><option value="460800"><option value="921600"></datalist></label></div>
         <div class="form-row triple"><label>데이터 비트<select id="data-bits"><option>8</option><option>7</option><option>6</option><option>5</option></select></label><label>패리티<select id="parity"><option value="none">없음</option><option value="even">Even</option><option value="odd">Odd</option><option value="mark">Mark</option><option value="space">Space</option></select></label><label>정지 비트<select id="stop-bits"><option>1</option><option>1.5</option><option>2</option></select></label></div>
         <div class="form-row"><label>흐름 제어<select id="flow-control"><option value="none">없음</option><option value="hardware">RTS/CTS</option><option value="software">XON/XOFF</option></select></label><label>Enter 줄 끝<select id="eol"><option value="cr">CR</option><option value="lf">LF</option><option value="crlf">CR+LF</option><option value="none">없음</option></select></label></div>
-        <label class="check"><input type="checkbox" id="local-echo">로컬 에코</label>
+        <div class="form-row"><label class="check"><input type="checkbox" id="local-echo">로컬 에코</label><label class="check"><input type="checkbox" id="serial-auto-reconnect">같은 USB 장치 자동 재연결</label></div>
         <p class="form-note">포트 개방 시 장비가 재시작될 수 있습니다. DTR/RTS와 BREAK는 연결 후 명시적으로 적용합니다.</p>
       </div>
       <div id="ssh-fields" hidden>
@@ -99,6 +100,15 @@
       </div>
       <div id="form-error" class="form-error" role="alert"></div>
       <div class="dialog-footer"><label class="check"><input id="save-session" type="checkbox" checked>세션 저장</label><button id="save-only" type="button">저장만</button><button id="connect-button" class="primary" type="submit">연결하기 ↗</button></div>
+    </form>
+  </dialog>
+  <dialog id="workspaces-dialog" aria-labelledby="workspaces-title">
+    <form id="workspaces-form">
+      <div class="dialog-heading"><h2 id="workspaces-title">작업 공간</h2><button id="workspaces-close" type="button" class="icon-button" aria-label="작업 공간 닫기">×</button></div>
+      <label>저장된 작업 공간<select id="workspaces-list"></select></label>
+      <div class="workspace-actions"><button id="workspace-open-saved" type="button">열기</button><button id="workspace-delete" type="button">삭제</button></div>
+      <label>현재 배치 이름<input id="workspace-name" maxlength="100" required placeholder="예: ESP-IDF 장비 개발"></label>
+      <div class="dialog-footer"><button id="workspace-save" type="submit" class="primary">현재 배치 저장</button></div>
     </form>
   </dialog>
   <dialog id="home-appearance-dialog" aria-labelledby="home-appearance-title">

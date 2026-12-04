@@ -114,9 +114,8 @@ impl App {
             _ => action.trim_end_matches("-set"),
         };
         match action {
-            "profiles" | "theme" | "commands" | "display" | "highlights" | "home-appearance" => {
-                Ok(self.store.lock().unwrap().get(field))
-            }
+            "profiles" | "workspaces" | "theme" | "commands" | "display" | "highlights"
+            | "home-appearance" => Ok(self.store.lock().unwrap().get(field)),
             "theme-set" | "display-set" | "home-appearance-set" => {
                 let result = self.store.lock().unwrap().set(field, body)?;
                 if action == "theme-set" {
@@ -129,6 +128,12 @@ impl App {
                     .lock()
                     .unwrap()
                     .edit("profiles", body, action.ends_with("save"), 1000)
+            }
+            "workspace-save" | "workspace-delete" => {
+                self.store
+                    .lock()
+                    .unwrap()
+                    .edit("workspaces", body, action.ends_with("save"), 50)
             }
             "command-save" | "command-delete" => {
                 self.store
@@ -145,6 +150,12 @@ impl App {
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
             "mcp-status" | "mcp-enable" | "mcp-disable" | "mcp-share" | "mcp-clear"
             | "mcp-claim" | "mcp-resolve" => self.mcp.invoke(action, &body),
+            "mcp-watch" => {
+                if body["enabled"] == true {
+                    self.entry(id(&body, "id")?)?;
+                }
+                self.mcp.invoke(action, &body)
+            }
             "connect" => {
                 let id = id(&body, "id")?.to_owned();
                 let profile = clean("profiles", body["profile"].clone())?;
@@ -163,7 +174,7 @@ impl App {
                                 || string(&credentials, key, 0, 4096).is_ok()),
                     "인증 정보를 확인하세요."
                 );
-                let (entry, rx) = Session::new(id.clone());
+                let (entry, rx) = Session::new(id.clone(), self.mcp.clone());
                 {
                     let mut sessions = self.sessions.lock().unwrap();
                     ensure!(

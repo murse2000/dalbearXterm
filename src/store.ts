@@ -1,12 +1,12 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { commandSchema, displaySchema, highlightSchema, homeAppearanceSchema, profileSchema, themeSchema, DEFAULT_DISPLAY, type Display, type Highlight, type HomeAppearance, type Profile, type SavedCommand, type Theme } from './model';
+import { commandSchema, displaySchema, highlightSchema, homeAppearanceSchema, profileSchema, themeSchema, workspaceSchema, DEFAULT_DISPLAY, type Display, type Highlight, type HomeAppearance, type Profile, type SavedCommand, type Theme, type Workspace } from './model';
 
-const fileSchema = z.object({ version: z.literal(1), profiles: z.array(profileSchema).max(1000), knownHosts: z.record(z.string(), z.string()), theme: themeSchema.default('light'), home: homeAppearanceSchema.default({ background: null, logoDataUrl: null }), commands: z.array(commandSchema).max(500).default([]), display: displaySchema.default(DEFAULT_DISPLAY), highlights: z.array(highlightSchema).max(100).default([]) });
+const fileSchema = z.object({ version: z.literal(1), profiles: z.array(profileSchema).max(1000), knownHosts: z.record(z.string(), z.string()), theme: themeSchema.default('light'), home: homeAppearanceSchema.default({ background: null, logoDataUrl: null }), commands: z.array(commandSchema).max(500).default([]), display: displaySchema.default(DEFAULT_DISPLAY), highlights: z.array(highlightSchema).max(100).default([]), workspaces: z.array(workspaceSchema).max(50).default([]) });
 type Settings = z.infer<typeof fileSchema>;
 export class Store {
-  private settings: Settings = { version: 1, profiles: [], knownHosts: {}, theme: 'light', home: { background: null, logoDataUrl: null }, commands: [], display: { ...DEFAULT_DISPLAY }, highlights: [] };
+  private settings: Settings = { version: 1, profiles: [], knownHosts: {}, theme: 'light', home: { background: null, logoDataUrl: null }, commands: [], display: { ...DEFAULT_DISPLAY }, highlights: [], workspaces: [] };
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private readonly directory: string) {}
   async load(): Promise<void> {
@@ -14,6 +14,20 @@ export class Store {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('설정 파일을 읽지 못했습니다. 원본을 보존한 상태로 파일 형식과 권한을 확인하세요.', { cause: error }); }
   }
   profiles(): Profile[] { return structuredClone(this.settings.profiles); }
+  workspaces(): Workspace[] { return structuredClone(this.settings.workspaces); }
+  async saveWorkspace(workspace: Workspace): Promise<Workspace[]> {
+    const clean = workspaceSchema.parse(workspace);
+    await this.update(next => {
+      const remaining = next.workspaces.filter(item => item.id !== clean.id);
+      if (remaining.length >= 50) throw new Error('저장 목록이 가득 찼습니다.');
+      next.workspaces = [...remaining, clean];
+    });
+    return this.workspaces();
+  }
+  async removeWorkspace(id: string): Promise<Workspace[]> {
+    await this.update(next => { next.workspaces = next.workspaces.filter(item => item.id !== id); });
+    return this.workspaces();
+  }
   theme(): Theme { return this.settings.theme; }
   homeAppearance(): HomeAppearance { return structuredClone(this.settings.home); }
   async setHomeAppearance(appearance: HomeAppearance): Promise<HomeAppearance> {

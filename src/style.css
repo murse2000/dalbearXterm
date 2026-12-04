@@ -80,11 +80,13 @@ body.sidebar-collapsed .sidebar-content, body.sidebar-collapsed .files-panel { d
 .port-indicator, .live-dot { display: inline-block; width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: #6ea45a; border: 1px solid #558744; }
 .sidebar-footer { border-top: 1px solid var(--border); display: flex; align-items: center; gap: 5px; padding: 3px 5px; font-size: 9px; color: var(--muted); }
 .sidebar-footer>span:last-child { margin-left: auto; }
+#workspaces-open { padding: 1px 5px; font-size: 10px; }
+.workspace-actions { display: flex; gap: 4px; margin-bottom: 14px; }
 main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .workspace-bar { display: flex; align-items: stretch; height: 23px; min-height: 23px; padding-top: 1px; gap: 1px; background: var(--workspace-bg); border-bottom: 1px solid var(--border-strong); }
 .home-tab { font-size: 18px; line-height: 18px; padding: 0 8px; border-radius: 3px 3px 0 0; border-bottom: 0; margin-left: 1px; color: var(--home-icon); }
 .home-tab.active { background: var(--surface); }
-.tab-add { margin: 2px 4px 3px; padding: 0 9px; color: var(--secondary); font-size: 16px; }
+.tab-add { display: grid; place-items: center; align-self: center; flex: none; width: 28px; height: 18px; margin: 0 4px; padding: 0; color: var(--secondary); font-size: 13px; line-height: 1; }
 .tabs { display: flex; overflow: auto; min-width: 0; gap: 2px; }
 .tab { min-width: 105px; max-width: 210px; display: flex; align-items: center; gap: 5px; border: 1px solid var(--border-strong); border-bottom: 0; border-radius: 3px 3px 0 0; padding: 0 7px; font-size: 11px; color: var(--secondary); background: var(--tab-bg); }
 .tab.active { background: var(--active-tab-bg); color: var(--on-accent); border-color: var(--active-tab-border); }
@@ -106,6 +108,8 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .state-dot { width: 6px; height: 6px; border-radius: 50%; background: #8c939b; flex-shrink: 0; }
 .state-dot.connected { background: #8fbf59; }
 .state-dot.connecting { background: #e7b75b; }
+.state-dot.reconnecting { background: #e7b75b; }
+.tab .ai-live-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #3f9c95; }
 .state-dot.error { background: #d05f58; }
 .empty-state { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; background: var(--home-background, var(--surface)); overflow: auto; }
 .home-content { width: min(580px, 90%); }
@@ -138,6 +142,16 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 .status-bar #session-count { flex-shrink: 0; white-space: nowrap; }
 .workspace { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .session-pane { display: flex; flex: 1; flex-direction: column; min-width: 0; border-right: 2px solid var(--border); background: var(--terminal-bg); }
+.log-filter { flex: none; min-width: 0; border-top: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.log-filter-controls { display: flex; align-items: center; gap: 4px; padding: 3px; font-size: 10px; }
+.log-filter-controls select { width: auto; padding: 2px 4px; }
+.log-filter-controls input { min-width: 0; padding: 2px 4px; }
+.log-filter-controls span { flex: none; }
+.log-filter-results { max-height: min(18vh, 105px); overflow: auto; }
+.log-filter-results button { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0; padding: 2px 5px; font: 11px Consolas, "Malgun Gothic", monospace; }
+.log-filter-results button[data-kind="error"] { border-left-color: var(--error); }
+.log-filter-results button[data-kind="warning"] { border-left-color: #c89442; }
+.log-filter-results button[data-kind="boot"] { border-left-color: #5593bd; }
 .session-toolbar { display: flex; align-items: center; gap: 2px; min-height: 23px; padding: 1px 3px; background: var(--panel); border-bottom: 1px solid var(--border-strong); }
 .session-toolbar .details { flex: 1; min-width: 0; font: 10px Consolas, monospace; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .session-toolbar button, .sendbar button { flex-shrink: 0; padding: 2px 5px; font-size: 10px; }
@@ -258,6 +272,9 @@ body.split .search-box { flex-basis: 65px; }
 .ai-panel { flex: 0 0 clamp(210px, 23vw, 320px); min-width: 0; padding: 6px; border-left: 1px solid var(--border-strong); background: var(--panel); overflow: auto; }
 .ai-panel header { display: flex; align-items: center; justify-content: space-between; margin: 0 0 5px; }
 .ai-panel button { padding: 2px 5px; font-size: 11px; }
+.ai-live { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
+#ai-watch-target { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }
+#ai-watch[aria-pressed="true"] { color: var(--accent); border-color: var(--hover-border); background: var(--selected-bg); }
 .ai-actions { display: flex; gap: 4px; }
 #ai-status { margin: 4px 0 6px; font-size: 10px; color: var(--secondary); }
 #ai-selection { display: block; width: 100%; resize: vertical; margin: 4px 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 11px Consolas, "Malgun Gothic", monospace; }
