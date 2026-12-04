@@ -9,6 +9,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createFixture } = require('./fixture.cjs');
 const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./home-appearance.cjs');
+const { checkMcp } = require('./mcp-native.cjs');
 
 async function freePort() {
   const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -34,7 +35,8 @@ async function freePort() {
   try {
     for (let index = 0; index < 3; index++) {
       const port = await freePort(); const started = performance.now();
-      const child = spawn(process.env.DALBEAR_NATIVE_EXE || path.resolve('release/native-win-x64/dalbearXterm.exe'), [], { env: { ...process.env, DALBEAR_TEST_DATA: settings, DALBEAR_TEST_CDP_PORT: String(port) }, stdio: 'ignore' });
+      const appExe = process.env.DALBEAR_NATIVE_EXE || path.resolve('release/native-win-x64/dalbearXterm.exe');
+      const child = spawn(appExe, [], { env: { ...process.env, DALBEAR_TEST_DATA: settings, DALBEAR_TEST_CDP_PORT: String(port) }, stdio: 'ignore' });
       const exited = once(child, 'exit'); let browser; let page;
       try {
         const endpoint = `http://127.0.0.1:${port}`;
@@ -106,6 +108,7 @@ async function freePort() {
         await page.locator('.session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
         await page.locator('.sendbar input').fill('DALBEAR_NATIVE_SSH_OK'); await page.locator('.sendbar button').click();
         await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_NATIVE_SSH_OK'));
+        await checkMcp(page, appExe, settings, root);
         const terminalBackground = await page.locator('.terminal-wrap').evaluate(node => getComputedStyle(node).backgroundColor);
         await page.locator('#home-tab').click(); await configureHome(page, run, root);
         assert.ok((await page.locator('#session-count').innerText()).includes('1')); await page.locator('.tab').click();
@@ -180,6 +183,7 @@ async function freePort() {
         report.checks = ['화면·포트 준비', '렌더러 격리', '세션 저장', 'SSH 송수신', 'SFTP 목록', 'HEX 이력', '로컬 PowerShell', '분할 화면', '패널·송신줄 접기', '작은 창 도구 배치', '시리얼 신호 접기·오류 표시', '2MiB 연속 출력', '비밀번호 미저장'];
         report.checks.push('일반·다크 저장/재실행 복원', '기존·분할 터미널 동시 테마 전환', '테마 전환 후 연결·출력 유지');
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
+        report.checks.push('MCP 도구 검색·출력 공유·거절/승인·즉시 송신·공유 해제');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));
       } catch (error) { console.error(error); if (page) { await page.screenshot({ path: path.join(root, 'failure.png') }); console.error(await page.locator('body').innerText()); } throw error; }
       finally {

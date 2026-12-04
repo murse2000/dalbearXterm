@@ -136,7 +136,7 @@ class NativeHost : Form {
     var limits = new JobLimits(); limits.Basic.LimitFlags = 0x2000;
     if (!SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(limits))) throw new Win32Exception();
     backend = new Process { EnableRaisingEvents = true, StartInfo = new ProcessStartInfo {
-      FileName = Path.Combine(root, "runtime", "node.exe"), Arguments = "\"" + Path.Combine(root, "backend.cjs") + "\"", WorkingDirectory = root,
+      FileName = Path.Combine(root, "dalbear-backend.exe"), WorkingDirectory = root,
       UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
       StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false)
     } };

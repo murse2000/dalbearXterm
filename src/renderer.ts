@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { HexHistory } from './hex-history';
 import { terminalThemes } from './theme';
 import { homeTextColor, readHomeLogo } from './home-appearance';
+import { mountAiPanel, type AiRequest } from './ai-panel';
 import { encodeSend, displaySchema, highlightSchema, profileSchema, DEFAULT_DISPLAY, type Api, type AppEvent, type Credentials, type Profile, type ConnectionState, type PortInfo, type Theme, type HomeAppearance, type SavedCommand, type Display, type Highlight } from './model';
 
 declare global { interface Window { terminal: Api } }
@@ -776,6 +777,99 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
 }
 function local(): Promise<void> { return connect({ id: crypto.randomUUID(), name: '로컬 PowerShell', kind: 'local' }, {}); }
 function split(): void { if (views.size < 2) return; homeSelected = false; secondaryId = secondaryId ? undefined : [...views.keys()].find(id => id !== activeId); renderWorkspace(); }
+function aiTarget(label: string, requireNamed = false): View {
+  const matches = label ? [...views.values()].filter(view => view.label === label) : [];
+  if (matches.length === 1) return matches[0];
+  const current = activeId ? views.get(activeId) : undefined;
+  if (!label && !requireNamed && current) return current;
+  throw new Error('대상 탭 이름을 정확히 지정하세요. 이름이 같은 탭은 구분할 수 없습니다.');
+}
+function activateAiTab(view: View): void {
+  activeId = view.id; homeSelected = false; renderWorkspace(); view.term.focus();
+}
+function aiProfile(name: string): Profile {
+  const matches = profiles.filter(profile => profile.name === name);
+  if (matches.length !== 1) throw new Error('저장된 세션 이름을 정확히 지정하세요.');
+  return matches[0];
+}
+async function executeAiAction(request: AiRequest, sendTarget?: View, savedProfile?: Profile): Promise<string> {
+  const { action, target, value } = request;
+  switch (action) {
+    case 'home': element('home-tab').click(); break;
+    case 'switch_tab': activateAiTab(aiTarget(target, true)); break;
+    case 'search': {
+      const view = aiTarget(target); activateAiTab(view);
+      view.searchOptions.regex = false;
+      view.searchInput.value = value; findNext(view); view.searchInput.focus(); break;
+    }
+    case 'set_theme':
+      if (value !== 'dark' && value !== 'light') throw new Error('테마를 light 또는 dark로 지정하세요.');
+      await changeTheme(value); break;
+    case 'open_session': {
+      const profile = aiProfile(value);
+      if (profile.kind === 'local') await connect(profile, {});
+      else showDialog(profile.kind, profile);
+      return '저장된 세션을 열었습니다. SSH·시리얼은 앱의 연결 설정에서 확인 후 연결할 수 있습니다.';
+    }
+    case 'connect_saved': {
+      const profile = savedProfile!;
+      if (!profiles.includes(profile)) throw new Error('승인 대기 중에 저장된 세션이 변경되었습니다.');
+      if (profile.kind === 'ssh' && profile.auth === 'password') {
+        showDialog('ssh', profile); return '연결 창을 열었습니다. 비밀번호를 입력하세요.';
+      }
+      await connect(profile, {}); return '저장된 세션에 연결했습니다.';
+    }
+    case 'new_ssh': showDialog('ssh'); break;
+    case 'new_serial': showDialog('serial'); break;
+    case 'new_local': await local(); break;
+    case 'disconnect': await api.disconnect(aiTarget(target, true).id); break;
+    case 'send_text': {
+      const view = sendTarget!;
+      if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('승인 대기 중에 대상 연결이 종료되었습니다.');
+      await api.write(view.id, encodeSend(value, 'text', request.eol));
+      activateAiTab(view);
+      return '전송 완료';
+    }
+    case 'show_sftp': await showFiles(aiTarget(target)); break;
+    case 'show_settings': openTerminalSettings(); break;
+    case 'toggle_split': split(); break;
+    case 'show_palette': openCommandPalette(); break;
+    case 'show_home_settings': element('home-tab').click(); showHomeAppearance(); break;
+    case 'toggle_sidebar': toggleSessions(); break;
+    case 'refresh_ports': await refreshPorts(); break;
+    case 'toggle_hex': {
+      const view = aiTarget(target); activateAiTab(view);
+      view.hexMode = !view.hexMode; view.hex.hidden = !view.hexMode; scheduleHex(view); break;
+    }
+    case 'show_signals': {
+      const view = aiTarget(target, true);
+      if (view.profile.kind !== 'serial') throw new Error('시리얼 탭을 지정하세요.');
+      activateAiTab(view);
+      view.pane.querySelector<HTMLButtonElement>('button[title="DTR/RTS/BREAK 제어 표시"][aria-pressed="false"]')?.click(); break;
+    }
+    case 'choose_log': await api.logStart(aiTarget(target, true).id); break;
+    case 'stop_log': await api.logStop(aiTarget(target, true).id); break;
+    case 'choose_upload': {
+      const view = aiTarget(target, true);
+      if (filesId !== view.id) await showFiles(view);
+      await api.upload(view.id, input('remote-path').value); break;
+    }
+    case 'close_tab': await closeView(aiTarget(target, true).id); break;
+    default: throw new Error('지원하지 않는 조작입니다.');
+  }
+  return '승인한 앱 조작을 적용했습니다.';
+}
+if (api.ai) mountAiPanel(api.ai, () => {
+  const candidates = [...views.values()].filter(view => !view.pane.hidden && view.term.hasSelection());
+  const view = candidates.find(view => view.id === activeId) ?? candidates[0];
+  if (!view) throw new Error('터미널에서 공유할 텍스트를 먼저 선택하세요.');
+  return { title: view.label, text: view.term.getSelection() };
+}, request => {
+  const sendTarget = request.action === 'send_text' ? aiTarget(request.target, true) : undefined;
+  const savedProfile = request.action === 'connect_saved' ? aiProfile(request.value) : undefined;
+  const profile = sendTarget?.profile ?? savedProfile;
+  return { destination: profile && description(profile), execute: () => executeAiAction(request, sendTarget, savedProfile) };
+});
 let filesRequest = 0;
 async function loadFiles(directory: string): Promise<void> {
   if (!filesId) return;

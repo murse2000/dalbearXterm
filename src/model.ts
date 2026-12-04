@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { AiApi } from './ai-panel';
 
 const base = { id: z.uuid(), name: z.string().trim().min(1).max(100) };
 export const profileSchema = z.discriminatedUnion('kind', [
@@ -60,6 +61,7 @@ export interface RemoteEntry { name: string; directory: boolean; size: number; m
 export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; }
 export type MenuAction = 'serial' | 'ssh' | 'local' | 'home' | 'sessions' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark';
 export interface Api {
+  ai?: AiApi;
   homeAppearance(): Promise<HomeAppearance>;
   setHomeAppearance(appearance: HomeAppearance): Promise<HomeAppearance>;
   theme(): Promise<Theme>;

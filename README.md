@@ -11,7 +11,7 @@ Windows용 시리얼·SSH 장비 개발 터미널입니다. 달과 곰, 터미�
 - **설치형:** `DalbearXterm-win-Setup.exe`
 - **포터블:** `DalbearXterm-win-Portable.zip`을 전부 압축 해제한 뒤 `current/dalbearXterm.exe` 실행
 
-Windows 10/11 x64, .NET Framework 4.8, Microsoft Edge WebView2 Runtime이 필요합니다. 설치형은 필요한 런타임을 확인합니다. 현재 배포본은 인증서로 서명하지 않았습니다. 이전 0.1.0은 이번 설치형 또는 포터블로 한 번 전환해야 이후 앱 내 업데이트를 사용할 수 있습니다.
+Windows 10/11 x64, .NET Framework 4.8, Microsoft Edge WebView2 Runtime이 필요합니다. 통신과 설정 저장은 Rust 실행 파일이 담당합니다. 설치형은 필요한 런타임을 확인합니다. 현재 배포본은 인증서로 서명하지 않았습니다. 이전 0.1.0은 이번 설치형 또는 포터블로 한 번 전환해야 이후 앱 내 업데이트를 사용할 수 있습니다.
 
 ## 업데이트와 사용자 동의
 
@@ -26,7 +26,7 @@ Windows 10/11 x64, .NET Framework 4.8, Microsoft Edge WebView2 Runtime이 필요
 ## 기능
 
 - 시리얼: COM 포트 목록, 전송 속도·데이터 비트·패리티·정지 비트·흐름 제어, CR/LF/CRLF, 로컬 에코, DTR/RTS·BREAK.
-- SSH: 비밀번호·개인키·키 암호, 호스트 키 지문 확인·변경 경고, 터미널 크기 변경.
+- SSH: 비밀번호·OpenSSH/PEM 개인키·키 암호, 호스트 키 지문 확인·변경 경고, 터미널 크기 변경. PuTTY `.ppk` 키는 OpenSSH 형식으로 내보낸 후 선택합니다.
 - SFTP: 경로 이동, 업로드·다운로드, 진행률·취소, 기존 파일 교체 확인, 임시 파일을 통한 완료 처리.
 - 로컬 PowerShell, 세션 저장·검색, 터미널 탭·분할·검색, TEXT/HEX 전송, HEX 수신 보기.
 - 탭 드래그 정렬과 세션별 이름 변경(더블클릭·F2), Alt+←/→ 키보드 이동. 저장된 세션 이름은 바뀌지 않습니다.
@@ -56,9 +56,17 @@ Windows 공용 파일 열기·저장 창과 일부 운영체제 장식은 Window
 
 DTR/RTS는 포트를 열 때 드라이버 기본값의 영향을 받습니다. 실제 장비에서 제어 신호와 장시간 수신을 검증해야 합니다. 수신 대기열 한도를 넘으면 연결 중단 사실을 표시합니다. 기존 원격 파일의 원자적 교체에는 OpenSSH posix-rename 확장이 필요합니다. 텍스트 로그는 청크 경계의 모든 제어 시퀀스를 완전한 화면으로 재구성하지 않습니다.
 
+## AI 작업 영역
+
+Windows 네이티브 앱의 탭 줄 오른쪽 **AI** 버튼을 누르고 **MCP 켜기**를 선택합니다. **연결 설정 복사**를 누르면 로컬 MCP 클라이언트에 추가할 JSON이 복사됩니다. 클라이언트가 앱 옆의 별도 창에 표시되는 형태입니다. 경로를 직접 설정할 때는 `dalbearXterm.exe`와 같은 폴더의 `dalbear-backend.exe`를 명령으로, `--mcp`를 인수로 지정합니다.
+
+- `read_shared_output`은 터미널에서 선택하고 **터미널 선택 가져오기 → 출력 공유**를 누른 텍스트를 읽습니다. 공유 내용은 패널에서 미리 수정하거나 지울 수 있습니다.
+- `request_app_action`은 탭 이동, 검색, 테마, 연결·종료, 파일 및 로그 창 등 조작을 요청합니다. `send_text`에는 대상 탭 이름, 보낼 한 줄, 줄 끝(`cr`, `lf`, `crlf`, `none`)을 지정합니다. **승인하고 전송**을 한 번 누르면 즉시 송신하고 패널에 내용을 표시합니다.
+- 저장된 개인키·시리얼 세션은 승인 후 바로 연결할 수 있습니다. 비밀번호 또는 키 암호가 필요하면 앱에서 입력합니다. **MCP 끄기**를 누르면 공유 내용과 대기 요청이 지워집니다.
+
 ## 빌드와 검증
 
-Windows x64, Node.js 22.12 이상, .NET SDK 8이 필요합니다.
+Windows x64, Node.js 22.12 이상, .NET SDK 8, Rust stable(MSVC 대상), Visual Studio C++ 빌드 도구가 필요합니다. Node.js는 빌드와 Electron 개발용입니다.
 
 ```powershell
 npm ci --ignore-scripts
@@ -69,6 +77,7 @@ npm run test:updates
 npm run test:updates:integration
 npm run test:native
 npm run test:native:display
+node tests/native-backend.cjs
 npm run test:ui
 npm run test:ui:palette
 npm run test:ui:visual

@@ -1,4 +1,5 @@
 import type { Api, AppEvent, MenuAction, SavedCommand, Theme } from './model';
+import type { AiRequest } from './ai-panel';
 
 const bridge = (window as unknown as { chrome: { webview: { postMessage(message: unknown): void; addEventListener(name: string, listener: (event: MessageEvent) => void): void } } }).chrome.webview;
 let sequence = 0;
@@ -6,6 +7,7 @@ const pending = new Map<number, { resolve(value: unknown): void; reject(error: E
 const events = new Set<(event: AppEvent) => void>();
 const menus = new Set<(action: MenuAction) => void>();
 const themes = new Set<(theme: Theme) => void>();
+const aiRequests = new Set<(request: AiRequest | { id: string }) => void>();
 function invoke<T>(action: string, body?: unknown): Promise<T> {
   return new Promise((resolve, reject) => { const requestId = ++sequence; pending.set(requestId, { resolve: resolve as (value: unknown) => void, reject }); bridge.postMessage({ kind: 'invoke', requestId, action, body }); });
 }
@@ -19,8 +21,17 @@ bridge.addEventListener('message', ({ data }) => {
     for (const listener of events) listener(event);
   } else if (data.kind === 'menu') for (const listener of menus) listener(data.action);
   else if (data.kind === 'theme') for (const listener of themes) listener(data.theme);
+  else if (data.kind === 'mcp-request' || data.kind === 'mcp-request-end') for (const listener of aiRequests) listener(data);
 });
 const api: Api = {
+  ai: Object.freeze({
+    status: () => invoke<{ enabled: boolean; command: string }>('mcp-status'),
+    enable: (enabled: boolean) => invoke<{ enabled: boolean; command: string }>(enabled ? 'mcp-enable' : 'mcp-disable'),
+    share: (output: { title: string; text: string } | null) => invoke<{ enabled: boolean; command: string }>(output ? 'mcp-share' : 'mcp-clear', output),
+    claim: (id: string) => invoke<boolean>('mcp-claim', { id }),
+    resolve: (id: string, accepted: boolean, message: string) => invoke<{ enabled: boolean; command: string }>('mcp-resolve', { id, accepted, message }),
+    onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }
+  }),
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),
   theme: () => invoke('theme'), setTheme: theme => invoke('theme-set', theme),
   onTheme: listener => { themes.add(listener); return () => { themes.delete(listener); }; },

@@ -44,7 +44,8 @@
       </aside>
     </aside>
     <main>
-      <nav class="workspace-bar"><button id="home-tab" class="home-tab" title="시작 화면">⌂</button><div id="tabs" class="tabs"></div><button id="tab-add" class="tab-add" title="새 연결">＋</button></nav>
+      <nav class="workspace-bar"><button id="home-tab" class="home-tab" title="시작 화면">⌂</button><div id="tabs" class="tabs"></div><button id="tab-add" class="tab-add" title="새 연결">＋</button><div class="status-bar"><span id="status">연결할 장비를 선택하세요.</span><span id="session-count">활성 연결 0</span></div><button id="ai-toggle" type="button" aria-controls="ai-panel" aria-expanded="false" title="AI 작업 영역" hidden>AI</button></nav>
+      <div class="work-area"><div class="work-surface">
       <section id="empty" class="empty-state">
         <button id="customize-home" class="home-customize" type="button" disabled>홈 꾸미기</button>
         <div class="home-content">
@@ -57,7 +58,19 @@
         <div class="empty-note">dalbearXterm __APP_VERSION__ · 연결 정보는 이 PC에 저장됩니다. 비밀번호와 개인키 암호는 저장하지 않습니다.</div>
       </section>
       <section id="workspace" class="workspace" hidden></section>
-      <footer class="status-bar"><span id="status">연결할 장비를 선택하세요.</span><span id="session-count">활성 연결 0</span></footer>
+      </div><aside id="ai-panel" class="ai-panel" aria-label="AI 작업 영역" hidden>
+        <header><strong>AI 작업 영역</strong><button id="ai-close" class="icon-button" type="button" aria-label="AI 작업 영역 닫기">×</button></header>
+        <div class="ai-actions"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button></div>
+        <p id="ai-status" role="status">MCP 꺼짐</p>
+        <section id="ai-sharing" hidden>
+          <button id="ai-capture" type="button">터미널 선택 가져오기</button>
+          <textarea id="ai-selection" aria-label="공유할 터미널 출력" maxlength="16000" rows="3" placeholder="공유 전에 내용을 확인하세요."></textarea>
+          <div class="ai-actions"><button id="ai-share" type="button">출력 공유</button><button id="ai-clear" type="button">공유 지우기</button></div>
+          <pre id="ai-shared" aria-label="현재 공유 중인 내용" hidden></pre>
+        </section>
+        <div id="ai-requests" aria-label="AI 승인 요청"></div>
+        <div id="ai-history" aria-label="최근 AI 송신"></div>
+      </aside></div>
     </main>
   </div>
   <dialog id="connection-dialog">

@@ -10,7 +10,13 @@ async function createFixture(root, options = {}) {
   const clients = new Set();
   const server = new Server({ hostKeys: [privateKey] }, client => {
     clients.add(client); client.on('error', () => {}); client.on('close', () => clients.delete(client));
-    client.on('authentication', context => context.username === 'tester' && context.method === 'password' && context.password === 'test-fixture-password' ? context.accept() : context.reject());
+    client.on('authentication', context => {
+      const key = options.clientKey;
+      const validKey = key && context.method === 'publickey' && context.key.data.equals(key.getPublicSSH())
+        && (!context.signature || key.verify(context.blob, context.signature, context.hashAlgo) === true);
+      const validPassword = !key && context.method === 'password' && context.password === 'test-fixture-password';
+      if (context.username === 'tester' && (validKey || validPassword)) context.accept(); else context.reject();
+    });
     client.on('ready', () => client.on('session', accept => {
       const session = accept();
       session.on('pty', accept => accept());

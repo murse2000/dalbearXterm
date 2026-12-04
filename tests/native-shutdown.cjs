@@ -3,7 +3,7 @@ const { createInterface } = require('node:readline');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const root = path.resolve('release/native-win-x64');
-const child = spawn(path.join(root, 'runtime/node.exe'), ['backend.cjs'], { cwd: root, env: { ...process.env, DALBEAR_TEST_DATA: path.resolve('test-results/native-shutdown') }, stdio: ['pipe', 'pipe', 'inherit'] });
+const child = spawn(path.join(root, 'dalbear-backend.exe'), [], { cwd: root, env: { ...process.env, DALBEAR_TEST_DATA: path.resolve('test-results/native-shutdown') }, stdio: ['pipe', 'pipe', 'inherit'] });
 let sequence = 0; const pending = new Map();
 function invoke(action, body) { return new Promise((resolve, reject) => { const requestId = ++sequence; pending.set(requestId, { resolve, reject }); child.stdin.write(JSON.stringify({ kind: 'invoke', requestId, action, body }) + '\n'); }); }
 createInterface({ input: child.stdout }).on('line', line => {
