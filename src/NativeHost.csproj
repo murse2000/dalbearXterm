@@ -6,6 +6,8 @@
     <RootNamespace>DalbearXterm</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
     <ApplicationIcon>../assets/icon.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AppConfig>App.config</AppConfig>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
