@@ -9,13 +9,16 @@ export interface AiRequest {
   expires: number;
 }
 
-export interface AiStatus { enabled: boolean; command: string; approveAllSends: boolean }
+export interface AiStatus { enabled: boolean; command: string; approveAllSends: boolean; shareAllOutput: boolean }
 export interface AiApi {
   status(): Promise<AiStatus>;
   enable(enabled: boolean): Promise<AiStatus>;
   approveSends(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
-  watch(id: string, enabled: boolean, title: string): Promise<AiStatus>;
+  watch(id: string, enabled: boolean): Promise<AiStatus>;
+  watchAll(enabled: boolean): Promise<AiStatus>;
+  renameTab(id: string, title: string): Promise<AiStatus>;
+  forgetTab(id: string): Promise<AiStatus>;
   claim(id: string, immediate: boolean): Promise<boolean>;
   resolve(id: string, accepted: boolean, message: string, output?: string): Promise<AiStatus>;
   onRequest(listener: (request: AiRequest | { id: string }) => void): void;
@@ -27,6 +30,7 @@ export const aiLabels: Record<string, string> = {
   home: '홈 열기', switch_tab: '탭 이동', search: '터미널 검색', set_theme: '테마 변경',
   open_session: '저장된 세션 열기', new_ssh: 'SSH 연결 설정 열기', new_serial: '시리얼 연결 설정 열기',
   new_local: '로컬 터미널 열기', disconnect: '연결 종료', send_text: '터미널에 송신',
+  send_batch: '명령 묶음 전송',
   show_local_ipv4: '로컬 IPv4 확인',
   connect_saved: '저장된 세션에 연결',
   show_sftp: 'SFTP 파일 목록 열기', show_settings: '터미널 설정 열기', toggle_split: '화면 분할 전환',
@@ -37,12 +41,13 @@ export const aiLabels: Record<string, string> = {
   read_output: '최근 터미널 출력 공유', send_key: '터미널 키 전송', send_hex: 'HEX 바이트 전송'
 };
 
-export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onEnabled: (enabled: boolean) => void): void {
+export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onStatus: (status: AiStatus) => void): void {
   const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = find('ai-panel');
   const toggle = find<HTMLButtonElement>('ai-toggle');
   const power = find<HTMLButtonElement>('ai-power');
   const approveAll = find<HTMLButtonElement>('ai-approve-all');
+  const watchAll = find<HTMLButtonElement>('ai-watch-all');
   const status = find('ai-status');
   const shared = find('ai-shared');
   const draft = find<HTMLTextAreaElement>('ai-selection');
@@ -55,6 +60,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   const cards = new Map<string, HTMLElement>();
   let enabled = false;
   let approveAllSends = false;
+  let shareAllOutput = false;
   let command = '';
   function open(show: boolean) {
     panel.hidden = !show;
@@ -63,14 +69,16 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   function update(answer: AiStatus) {
     enabled = answer.enabled;
     approveAllSends = answer.approveAllSends;
+    shareAllOutput = answer.shareAllOutput;
     command = answer.command;
     power.textContent = enabled ? 'MCP 끄기' : 'MCP 켜기';
     approveAll.hidden = !enabled;
     approveAll.setAttribute('aria-pressed', String(approveAllSends));
+    watchAll.setAttribute('aria-pressed', String(shareAllOutput));
     status.textContent = enabled ? (approveAllSends ? 'MCP 연결 허용 중 · 모든 전송 승인됨' : 'MCP 연결 허용 중 · 전송 시 개별 승인') : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
-    onEnabled(enabled);
+    onStatus(answer);
   }
   async function run(action: () => Promise<void>) {
     try { await action(); } catch (error) { status.textContent = (error as Error).message; }
@@ -83,24 +91,20 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     history.replaceChildren();
     historyClear.hidden = true;
   }
+  async function changeMode(action: () => Promise<AiStatus>) {
+    power.disabled = approveAll.disabled = watchAll.disabled = true;
+    try {
+      update(await action());
+      if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; clearHistory(); for (const id of cards.keys()) remove(id); }
+    } finally { power.disabled = approveAll.disabled = watchAll.disabled = false; }
+  }
   toggle.hidden = false;
   toggle.onclick = () => open(Boolean(panel.hidden));
   find('ai-close').onclick = () => open(false);
   historyClear.onclick = clearHistory;
-  power.onclick = () => { void run(async () => {
-    power.disabled = true;
-    approveAll.disabled = true;
-    try {
-      update(await api.enable(!enabled));
-      if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; clearHistory(); for (const id of cards.keys()) remove(id); }
-    } finally { power.disabled = false; approveAll.disabled = false; }
-  }); };
-  approveAll.onclick = () => { void run(async () => {
-    power.disabled = true;
-    approveAll.disabled = true;
-    try { update(await api.approveSends(!approveAllSends)); }
-    finally { power.disabled = false; approveAll.disabled = false; }
-  }); };
+  power.onclick = () => { void run(() => changeMode(() => api.enable(!enabled))); };
+  approveAll.onclick = () => { void run(() => changeMode(() => api.approveSends(!approveAllSends))); };
+  watchAll.onclick = () => { void run(() => changeMode(() => api.watchAll(!shareAllOutput))); };
   config.onclick = () => { void run(async () => {
     if (!command) command = (await api.status()).command;
     await navigator.clipboard.writeText(JSON.stringify({ mcpServers: { dalbearXterm: { command, args: ['--mcp'] } } }, null, 2));
@@ -128,10 +132,12 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     let prepared: ReturnType<typeof prepare>;
     try { prepared = prepare(request); }
     catch (error) { void run(async () => { await api.resolve(request.id, false, (error as Error).message); }); return; }
-    const send = ['send_text', 'send_key', 'send_hex'].includes(request.action);
+    const batch = request.action === 'send_batch';
+    const send = batch || ['send_text', 'send_key', 'send_hex'].includes(request.action);
     const detail = document.createElement('pre');
-    const ending = request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
-    detail.textContent = [[prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? request.value].filter(Boolean).join('\n');
+    const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
+    const text = batch ? request.value.replace(/\r\n?/g, '\n') : request.value;
+    detail.textContent = [[prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? text].filter(Boolean).join('\n');
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';

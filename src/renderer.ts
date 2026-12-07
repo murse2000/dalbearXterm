@@ -20,6 +20,7 @@ let workspaces: Workspace[] = [];
 let workspaceBusy = false;
 let workspaceConnection: ((id?: string) => void) | undefined;
 let liveOutputBusy = false;
+let shareAllOutput = false;
 let ports: PortInfo[] = [];
 let activeId: string | undefined;
 let secondaryId: string | undefined;
@@ -649,7 +650,10 @@ function startTabRename(view: View): void {
   const finish = (commit: boolean): void => {
     if (done) return;
     done = true; renamingId = undefined;
-    if (commit) view.label = input.value.trim() || view.profile.name;
+    if (commit) {
+      view.label = input.value.trim() || view.profile.name;
+      if (api.ai) void run(() => api.ai!.renameTab(view.id, view.label));
+    }
     renderWorkspace();
     if (commit) view.term.focus();
   };
@@ -703,7 +707,7 @@ function renderTab(view: View, home: boolean): HTMLElement {
     if (dragged) moveView(dragged, view.id, after);
   });
   tab.append(dot, name);
-  if (view.shareOutput) {
+  if (shareAllOutput || view.shareOutput) {
     const indicator = document.createElement('span'); indicator.className = 'ai-live-dot'; indicator.title = 'AI 출력 공유 중'; indicator.setAttribute('aria-label', 'AI 출력 공유 중');
     tab.append(indicator);
   }
@@ -859,7 +863,7 @@ async function closeView(id: string): Promise<void> {
   const view = views.get(id); if (!view) return;
   await api.disconnect(id);
   views.delete(id); view.filter.dispose();
-  await api.ai?.watch(id, false, view.label);
+  await api.ai?.forgetTab(id);
   view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove();
   if (filesId === id) { filesId = undefined; sidebarMode('sessions'); }
   if (activeId === id) activeId = [...views.keys()].at(-1);
@@ -890,10 +894,10 @@ function renderWorkspace(): void {
 function renderLiveOutput(): void {
   const current = !homeSelected && activeId ? views.get(activeId) : undefined;
   const toggle = element<HTMLButtonElement>('ai-watch');
-  const sharing = Boolean(current?.shareOutput);
-  toggle.textContent = sharing ? '새 출력 공유 중지' : '이 탭의 새 출력 공유';
+  const sharing = Boolean(current && (shareAllOutput || current.shareOutput));
+  toggle.textContent = current && shareAllOutput ? '자동 공유 중' : sharing ? '새 출력 공유 중지' : '이 탭의 새 출력 공유';
   toggle.setAttribute('aria-pressed', String(sharing));
-  toggle.disabled = liveOutputBusy || !current || (!sharing && current.state !== 'connected');
+  toggle.disabled = shareAllOutput || liveOutputBusy || !current || (!sharing && current.state !== 'connected');
   element('ai-watch-target').textContent = current?.label ?? '';
 }
 function renderWorkspaces(): void {
@@ -973,13 +977,12 @@ async function restoreWorkspace(workspace: Workspace): Promise<void> {
 }
 async function toggleLiveOutput(): Promise<void> {
   const view = !homeSelected && activeId ? views.get(activeId) : undefined;
-  if (!api.ai || !view || liveOutputBusy) return;
+  if (!api.ai || !view || shareAllOutput || liveOutputBusy) return;
   liveOutputBusy = true; renderLiveOutput();
   try {
     const enabled = !view.shareOutput;
-    const result = await api.ai.watch(view.id, enabled, view.label);
-    if (!views.has(view.id) && enabled) await api.ai.watch(view.id, false, view.label);
-    else view.shareOutput = enabled && result.enabled && !element('ai-sharing').hidden;
+    const result = await api.ai.watch(view.id, enabled);
+    if (views.has(view.id)) view.shareOutput = enabled && result.enabled && !element('ai-sharing').hidden;
   } finally {
     liveOutputBusy = false; renderWorkspace();
   }
@@ -1079,6 +1082,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     }
     case 'clear_terminal': clearTerminal(terminal!); break;
     case 'send_text':
+    case 'send_batch':
     case 'send_hex':
     case 'send_key': {
       const view = terminal!;
@@ -1087,7 +1091,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       if (!bytes.length) throw new Error('전송할 바이트가 없습니다.');
       await api.write(view.id, bytes);
       activateAiTab(view);
-      return '전송 완료';
+      return action === 'send_batch' ? '명령 묶음 전송 완료' : '전송 완료';
     }
     case 'show_sftp': await showFiles(aiTarget(request)); break;
     case 'show_settings': openTerminalSettings(); break;
@@ -1124,7 +1128,7 @@ if (api.ai) mountAiPanel(api.ai, () => {
   if (!view) throw new Error('터미널에서 공유할 텍스트를 먼저 선택하세요.');
   return { title: view.label, text: view.term.getSelection() };
 }, request => {
-  const terminal = request.tabId || ['send_text', 'send_key', 'send_hex', 'reconnect', 'clear_terminal', 'read_output'].includes(request.action) ? aiTarget(request, true) : undefined;
+  const terminal = request.tabId || ['send_text', 'send_batch', 'send_key', 'send_hex', 'reconnect', 'clear_terminal', 'read_output'].includes(request.action) ? aiTarget(request, true) : undefined;
   const targetLabel = terminal && request.tabId ? `${terminal.label} · ${terminal.id.slice(0, 8)}` : undefined;
   const savedProfile = ['open_session', 'connect_saved'].includes(request.action) ? aiProfile(request.value) : undefined;
   const profile = terminal?.profile ?? savedProfile;
@@ -1145,7 +1149,8 @@ if (api.ai) mountAiPanel(api.ai, () => {
     if (terminal && (views.get(terminal.id) !== terminal || (!request.tabId && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
     return executeAiAction(request, terminal, savedProfile);
   } };
-}, enabled => {
+}, ({ enabled, shareAllOutput: shareAll }) => {
+  shareAllOutput = shareAll;
   if (!enabled) for (const view of views.values()) view.shareOutput = false;
   renderWorkspace();
 });

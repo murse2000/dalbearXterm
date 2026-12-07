@@ -6,11 +6,12 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
 async function checkMcp(page, appExe, settings, screenshots) {
   const transport = new StdioClientTransport({ command: path.join(path.dirname(appExe), 'dalbear-backend.exe'), args: ['--mcp'], env: { DALBEAR_TEST_DATA: settings } });
   const client = new Client({ name: 'dalbear-mcp-test', version: '1.0.0' });
-  const call = (name, args = {}) => client.callTool({ name, arguments: args });
+  const call = (name, args = {}, timeout) => client.callTool({ name, arguments: args }, undefined, { timeout });
   const request = (action, args) => call('request_app_action', { action, ...args });
   const result = async promise => JSON.parse((await promise).content[0].text);
   const card = page.locator('#ai-requests .ai-request');
   const approveAll = page.locator('#ai-approve-all');
+  const watchAll = page.locator('#ai-watch-all');
   const clearHistory = page.locator('#ai-history-clear');
   await client.connect(transport);
   try {
@@ -19,6 +20,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await page.locator('#ai-toggle').click(); await page.locator('#ai-power').click();
     await page.locator('#ai-sharing').waitFor();
     assert.equal(await approveAll.getAttribute('aria-pressed'), 'false');
+    assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
     const before = await page.locator('#theme-select').inputValue();
     const denied = request('set_theme', { value: before === 'light' ? 'dark' : 'light' });
@@ -52,6 +54,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await page.locator('#ai-share').click(); await page.locator('#ai-shared').waitFor();
     assert.match((await result(call('read_shared_output'))).text, /DALBEAR_MCP_SEND_OK/);
     const pending = request('set_theme', { value: before }); await card.waitFor();
+    assert.match((await result(call('read_shared_output', {}, 5000))).text, /DALBEAR_MCP_SEND_OK/);
     await page.screenshot({ path: path.join(screenshots, 'ai-workspace.png') });
     await card.getByRole('button', { name: '거절' }).click(); await pending;
     await page.locator('#ai-clear').click(); await page.locator('#ai-shared').waitFor({ state: 'hidden' });
@@ -109,6 +112,31 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(live.text, /ERROR DALBEAR_LIVE_TEST/);
     assert.doesNotMatch(live.text, /DALBEAR_MCP_SEND_OK/);
     assert.equal((await result(call('read_live_output', { tabId: sharedTab.tabId, cursor: live.nextCursor }))).text, '');
+
+    const target = { tabId: sharedTab.tabId };
+    assert.equal((await request('send_batch', { ...target, commands: ['첫 줄\n두 번째 줄'] })).isError, true);
+    assert.equal((await request('send_batch', { ...target, commands: ['한 줄'], eol: 'none' })).isError, true);
+    assert.equal((await request('send_batch', { ...target, commands: ['a'.repeat(4096)] })).isError, true);
+    const deniedBatch = request('send_batch', { ...target, commands: ['DALBEAR_BATCH_DENIED_ONE', 'DALBEAR_BATCH_DENIED_TWO'] });
+    await card.getByRole('button', { name: '거절' }).click();
+    assert.equal((await result(deniedBatch)).accepted, false);
+    assert.ok(!(await page.evaluate(() => window.__received)).includes('DALBEAR_BATCH_DENIED'));
+    await card.waitFor({ state: 'hidden' });
+
+    const approvedBatch = request('send_batch', { ...target, commands: ['DALBEAR_BATCH_ONE', 'DALBEAR_BATCH_TWO'], eol: 'crlf' });
+    await card.getByRole('button', { name: '승인하고 전송' }).waitFor();
+    assert.match(await card.locator('pre').textContent(), /DALBEAR_BATCH_ONE\nDALBEAR_BATCH_TWO/);
+    await page.evaluate(tabId => window.terminal.write(tabId, new TextEncoder().encode('DALBEAR_DURING_APPROVAL\r\n')), sharedTab.tabId);
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_DURING_APPROVAL\r\n'));
+    const whilePending = await result(call('read_live_output', { tabId: sharedTab.tabId, cursor: live.nextCursor }, 5000));
+    assert.match(whilePending.text, /DALBEAR_DURING_APPROVAL/);
+    assert.doesNotMatch(whilePending.text, /DALBEAR_BATCH_ONE/);
+    assert.equal(await card.count(), 1);
+    await card.getByRole('button', { name: '승인하고 전송' }).click();
+    assert.equal((await result(approvedBatch)).accepted, true);
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_BATCH_ONE\r\nDALBEAR_BATCH_TWO\r\n'));
+    assert.match(await page.locator('#ai-history').innerText(), /명령 묶음 전송 완료/);
+
     await page.locator('#ai-watch').click();
     await page.locator('#ai-watch[aria-pressed="false"]').waitFor();
     assert.equal((await call('read_live_output', { tabId: sharedTab.tabId })).isError, true);
@@ -118,6 +146,15 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await page.locator('#empty').waitFor();
     assert.equal((await result(request('switch_tab', { target: label }))).accepted, true);
     assert.equal(await page.locator('#empty').isVisible(), false);
+    assert.equal((await request('watch_all', { value: 'true' })).isError, true);
+    await watchAll.click();
+    await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
+    assert.deepEqual((await result(call('read_live_output'))).tabs, [sharedTab]);
+    assert.equal((await result(call('read_live_output', { tabId: sharedTab.tabId }))).text, '');
+    await page.evaluate(tabId => window.terminal.write(tabId, new TextEncoder().encode('DALBEAR_EXISTING_AUTO_SHARE\r\n')), sharedTab.tabId);
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_EXISTING_AUTO_SHARE\r\n'));
+    assert.match((await result(call('read_live_output', { tabId: sharedTab.tabId }))).text, /DALBEAR_EXISTING_AUTO_SHARE/);
+
     assert.equal((await request('show_local_ipv4', { value: 'unexpected' })).isError, true);
     const ipv4Tab = page.locator('.tab').filter({ hasText: '로컬 IPv4' });
     assert.equal(await ipv4Tab.count(), 0);
@@ -130,9 +167,35 @@ async function checkMcp(page, appExe, settings, screenshots) {
     });
     const tabs = JSON.parse((await result(request('list_tabs'))).output);
     assert.deepEqual(tabs.map(({ name, kind }) => [name, kind]), [[label, 'ssh'], ['로컬 IPv4', 'local']]);
+    const ipv4Id = tabs[1].tabId;
+    assert.match((await result(call('read_live_output', { tabId: ipv4Id }))).text, /Local IPv4/);
+    assert.equal(await page.locator('#ai-watch').textContent(), '자동 공유 중');
+    assert.equal(await page.locator('#ai-watch').isDisabled(), true);
     assert.equal(await card.count(), 0);
     assert.match(await page.locator('#ai-history').innerText(), /즉시 실행 · 로컬 IPv4 확인/);
-    await ipv4Tab.getByRole('button', { name: /닫기/ }).click();
+    await ipv4Tab.press('F2');
+    await page.locator('.tab-rename').fill('공유 이름 변경 검증');
+    await page.locator('.tab-rename').press('Enter');
+    const renamedTab = page.locator('.tab').filter({ hasText: '공유 이름 변경 검증' });
+    await renamedTab.waitFor();
+    let sharedTitle;
+    for (let i = 0; i < 25; i++) {
+      sharedTitle = (await result(call('read_live_output', { tabId: ipv4Id }))).title;
+      if (sharedTitle === '공유 이름 변경 검증') break;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.equal(sharedTitle, '공유 이름 변경 검증');
+    await renamedTab.getByRole('button', { name: /닫기/ }).click();
+    await renamedTab.waitFor({ state: 'detached' });
+    assert.equal((await call('read_live_output', { tabId: ipv4Id })).isError, true);
+    await watchAll.click();
+    await page.locator('#ai-watch-all[aria-pressed="false"]').waitFor();
+    assert.deepEqual((await result(call('read_live_output'))).tabs, []);
+
+    await page.locator('#ai-watch').click();
+    await page.locator('#ai-watch[aria-pressed="true"]').waitFor();
+    await watchAll.click();
+    await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
     await approveAll.click();
     await page.locator('#ai-approve-all[aria-pressed="true"]').waitFor();
     assert.equal((await result(request('new_local'))).accepted, true);
@@ -146,20 +209,30 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(ambiguous.message, /tabId/);
     assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
     assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, firstLocal.tabId);
-    const sentToSecond = await result(request('send_text', { tabId: secondLocal.tabId, value: "Write-Output 'DALBEAR_DUPLICATE_TAB_OK'", eol: 'cr' }));
+    const sentToSecond = await result(request('send_batch', { tabId: secondLocal.tabId, commands: ["Write-Output 'DALBEAR_DUPLICATE_TAB_OK'", "Write-Output 'DALBEAR_LOCAL_BATCH_OK'"], eol: 'cr' }));
     assert.equal(sentToSecond.accepted, true);
     assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, secondLocal.tabId);
     const activeRows = page.locator('.session-pane:not([hidden]) .xterm-rows');
+    await activeRows.getByText('DALBEAR_LOCAL_BATCH_OK', { exact: true }).waitFor();
     await activeRows.getByText('DALBEAR_DUPLICATE_TAB_OK', { exact: true }).waitFor();
+    const localOutput = await activeRows.evaluate(rows => [...rows.children].map(row => row.textContent.trim()).filter(text => ['DALBEAR_DUPLICATE_TAB_OK', 'DALBEAR_LOCAL_BATCH_OK'].includes(text)));
+    assert.deepEqual(localOutput, ['DALBEAR_DUPLICATE_TAB_OK', 'DALBEAR_LOCAL_BATCH_OK']);
     assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
     assert.equal(await activeRows.getByText('DALBEAR_DUPLICATE_TAB_OK', { exact: true }).count(), 0);
     const duplicateTabs = page.locator('.tab').filter({ hasText: '로컬 PowerShell' });
     await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
     await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
+    await watchAll.click();
+    await page.locator('#ai-watch-all[aria-pressed="false"]').waitFor();
+    assert.deepEqual((await result(call('read_live_output'))).tabs, [sharedTab]);
+    await watchAll.click();
+    await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
     assert.equal((await request('show_local_ipv4')).isError, true);
     await page.locator('#ai-power').click();
     await page.locator('#ai-approve-all[aria-pressed="false"]').waitFor();
+    assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual((await result(call('read_live_output'))).tabs, []);
     assert.equal(await clearHistory.isVisible(), false);
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
     await page.locator('#ai-close').click();

@@ -41,7 +41,10 @@ const api: Api = {
     enable: (enabled: boolean) => invoke<AiStatus>(enabled ? 'mcp-enable' : 'mcp-disable'),
     approveSends: (enabled: boolean) => invoke<AiStatus>('mcp-approve-sends', { enabled }),
     share: (output: { title: string; text: string } | null) => invoke<AiStatus>(output ? 'mcp-share' : 'mcp-clear', output),
-    watch: (id: string, enabled: boolean, title: string) => invoke<AiStatus>('mcp-watch', { id, enabled, title }),
+    watch: (id: string, enabled: boolean) => invoke<AiStatus>('mcp-watch', { id, enabled }),
+    watchAll: (enabled: boolean) => invoke<AiStatus>('mcp-watch-all', { enabled }),
+    renameTab: (id: string, title: string) => invoke<AiStatus>('mcp-tab-rename', { id, title }),
+    forgetTab: (id: string) => invoke<AiStatus>('mcp-tab-close', { id }),
     claim: (id: string, immediate: boolean) => invoke<boolean>('mcp-claim', { id, immediate }),
     resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<AiStatus>('mcp-resolve', { id, accepted, message, output }),
     onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }

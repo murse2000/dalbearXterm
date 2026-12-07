@@ -251,6 +251,8 @@ async function freePort() {
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
         report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', 'MCP 전체 전송 승인·승인 내역 지우기·재연결 초기화', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
         report.checks.push('MCP 고유 ID로 이름이 같은 로컬 탭 전환 및 정확한 대상에 전송');
+        report.checks.push('MCP 명령 묶음 순서·한 번 승인·승인 대기 중 새 출력 조회');
+        report.checks.push('MCP 현재·새 탭 출력 자동 공유와 개별 선택 복원');
         report.checks.push('+ 버튼에서 시리얼·SSH·로컬 PowerShell 선택 및 취소');
         if (process.env.DALBEAR_TEST_CLIPBOARD === '1') report.checks.push('드래그 복사·Windows 클립보드·우클릭/단축키 붙여넣기·여러 줄 취소');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));

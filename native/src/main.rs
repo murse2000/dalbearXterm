@@ -149,7 +149,8 @@ impl App {
             }
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
             "mcp-status" | "mcp-enable" | "mcp-disable" | "mcp-share" | "mcp-clear"
-            | "mcp-claim" | "mcp-resolve" | "mcp-approve-sends" => self.mcp.invoke(action, &body),
+            | "mcp-claim" | "mcp-resolve" | "mcp-approve-sends" | "mcp-watch-all"
+            | "mcp-tab-rename" | "mcp-tab-close" => self.mcp.invoke(action, &body),
             "mcp-watch" => {
                 if body["enabled"] == true {
                     self.entry(id(&body, "id")?)?;
@@ -181,6 +182,8 @@ impl App {
                         !self.closing.load(Relaxed) && !sessions.contains_key(&id),
                         "연결을 시작할 수 없습니다."
                     );
+                    // 셸의 초기 출력이 나오기 전에 전역 공유 여부를 적용한다.
+                    self.mcp.register_tab(&id, string(&profile, "name", 1, 100)?);
                     sessions.insert(id, entry.clone());
                 }
                 entry.state("connecting", "연결 중");
