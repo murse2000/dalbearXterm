@@ -74,6 +74,16 @@
       </aside></div>
     </main>
   </div>
+  <dialog id="new-session-dialog" aria-labelledby="new-session-title">
+    <form method="dialog">
+      <div class="dialog-heading"><h2 id="new-session-title">새 연결</h2><button type="submit" class="icon-button" aria-label="닫기">×</button></div>
+      <div class="new-session-choices">
+        <button id="new-session-serial" type="button">시리얼</button>
+        <button id="new-session-ssh" type="button">SSH</button>
+        <button id="new-session-local" type="button">로컬 PowerShell</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="connection-dialog">
     <form id="connection-form">
       <div class="dialog-heading"><div><span class="eyebrow">세션 설정</span><h2 id="dialog-title">시리얼 연결</h2></div><button type="button" id="dialog-close" class="icon-button" aria-label="닫기">×</button></div>

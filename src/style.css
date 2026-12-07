@@ -192,6 +192,8 @@ main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
 dialog { width: 500px; max-height: 94vh; overflow: auto; padding: 0; background: var(--panel); color: var(--text); border: 1px solid var(--border-strong); border-radius: 4px; box-shadow: 0 8px 45px var(--shadow); }
 dialog::backdrop { background: var(--backdrop); }
 dialog form { padding: 22px; }
+#new-session-dialog { width: 320px; }
+.new-session-choices { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; }
 .dialog-heading { display: flex; justify-content: space-between; align-items: flex-start; margin: -22px -22px 21px; padding: 14px 20px; border-bottom: 1px solid var(--border); background: var(--heading-bg); }
 .eyebrow { font-size: 10px; color: var(--muted); }
 .dialog-heading h2 { font-size: 20px; font-weight: 500; margin: 5px 0 0; }

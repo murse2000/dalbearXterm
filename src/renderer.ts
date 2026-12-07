@@ -1259,7 +1259,18 @@ element('new-local').addEventListener('click', () => { void run(local); });
 element('new-local-profile').addEventListener('click', () => showDialog('local'));
 element('empty-local').addEventListener('click', () => { void run(local); });
 element('empty-palette').addEventListener('click', () => openCommandPalette());
-element('tab-add').addEventListener('click', () => showDialog('serial'));
+const newSessionDialog = element<HTMLDialogElement>('new-session-dialog');
+element('tab-add').addEventListener('click', () => newSessionDialog.showModal());
+for (const kind of ['serial', 'ssh'] as const) {
+  element(`new-session-${kind}`).addEventListener('click', () => {
+    newSessionDialog.close();
+    showDialog(kind);
+  });
+}
+element('new-session-local').addEventListener('click', () => {
+  newSessionDialog.close();
+  void run(local);
+});
 element('show-sessions').addEventListener('click', toggleSessions);
 element('rail-sessions').addEventListener('click', toggleSessions);
 element('rail-files').addEventListener('click', () => { void run(() => showFiles()); });

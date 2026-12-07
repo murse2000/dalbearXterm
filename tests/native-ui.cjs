@@ -69,8 +69,24 @@ async function freePort() {
         }
         if (index === 0) {
           await selectTheme('dark'); await page.screenshot({ path: path.join(root, 'theme-dark-home.png') });
-          await page.locator('#new-ssh').click(); await page.screenshot({ path: path.join(root, 'theme-dark-connection.png') }); await page.locator('#dialog-close').click();
-          await page.locator('#new-local').click(); await page.waitForFunction(() => document.querySelector('#session-count').textContent.includes('1'));
+          const addTab = page.locator('#tab-add');
+          await addTab.click();
+          await page.locator('#new-session-dialog').waitFor({ state: 'visible' });
+          await page.keyboard.press('Escape');
+          await page.locator('#new-session-dialog').waitFor({ state: 'hidden' });
+          assert.equal(await page.locator('.tab').count(), 0);
+          for (const kind of ['serial', 'ssh']) {
+            await addTab.click();
+            await page.locator(`#new-session-${kind}`).click();
+            await page.locator('#connection-dialog').waitFor({ state: 'visible' });
+            assert.equal(await page.locator('#connection-kind').inputValue(), kind);
+            if (kind === 'ssh') await page.screenshot({ path: path.join(root, 'theme-dark-connection.png') });
+            await page.locator('#dialog-close').click();
+          }
+          await addTab.click();
+          await page.locator('#new-session-local').click();
+          await page.waitForFunction(() => document.querySelector('#session-count').textContent.includes('1'));
+          assert.deepEqual(await page.locator('.tab-name').allTextContents(), ['로컬 PowerShell']);
           assert.equal(await page.locator('.xterm-rows').evaluate(node => getComputedStyle(node).color), 'rgb(220, 229, 239)', '다크 테마에서 새로 연 터미널도 같은 팔레트를 사용해야 합니다.');
           await page.locator('.tab').first().press('F2');
           await page.locator('.tab-rename').fill('작업 공간 첫 탭');
@@ -234,6 +250,7 @@ async function freePort() {
         report.checks.push('일반·다크 저장/재실행 복원', '기존·분할 터미널 동시 테마 전환', '테마 전환 후 연결·출력 유지');
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
         report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
+        report.checks.push('+ 버튼에서 시리얼·SSH·로컬 PowerShell 선택 및 취소');
         if (process.env.DALBEAR_TEST_CLIPBOARD === '1') report.checks.push('드래그 복사·Windows 클립보드·우클릭/단축키 붙여넣기·여러 줄 취소');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));
       } catch (error) { console.error(error); if (page) { await page.screenshot({ path: path.join(root, 'failure.png') }); console.error(await page.locator('body').innerText()); } throw error; }
