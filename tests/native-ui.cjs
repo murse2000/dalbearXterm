@@ -249,7 +249,8 @@ async function freePort() {
         report.checks = ['화면·포트 준비', '렌더러 격리', '세션 저장', 'SSH 송수신', 'SFTP 목록', 'HEX 이력', '로컬 PowerShell', '분할 화면', '패널·송신줄 접기', '작은 창 도구 배치', '시리얼 신호 접기·오류 표시', '2MiB 연속 출력', '비밀번호 미저장'];
         report.checks.push('일반·다크 저장/재실행 복원', '기존·분할 터미널 동시 테마 전환', '테마 전환 후 연결·출력 유지');
         report.checks.push('홈 배경·로고 미리보기/저장/취소/기본값', '원본 이미지 제거 후 재실행 복원', 'PNG/JPG/WebP·손상/용량 검증', '홈 꾸미기 후 SSH·터미널 색상 유지');
-        report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
+        report.checks.push('MCP 탭 목록·IPv4·출력 공유·문자/키/HEX 전송 승인', 'MCP 전체 전송 승인·승인 내역 지우기·재연결 초기화', '저장된 로컬 시작 스크립트 실행과 일반 탭 격리');
+        report.checks.push('MCP 고유 ID로 이름이 같은 로컬 탭 전환 및 정확한 대상에 전송');
         report.checks.push('+ 버튼에서 시리얼·SSH·로컬 PowerShell 선택 및 취소');
         if (process.env.DALBEAR_TEST_CLIPBOARD === '1') report.checks.push('드래그 복사·Windows 클립보드·우클릭/단축키 붙여넣기·여러 줄 취소');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));

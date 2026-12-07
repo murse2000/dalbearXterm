@@ -278,8 +278,10 @@ body.split .search-box { flex-basis: 65px; }
 .ai-panel button { padding: 2px 5px; font-size: 11px; }
 .ai-live { display: flex; align-items: center; gap: 5px; margin-bottom: 6px; }
 #ai-watch-target { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }
-#ai-watch[aria-pressed="true"] { color: var(--accent); border-color: var(--hover-border); background: var(--selected-bg); }
+#ai-watch[aria-pressed="true"], #ai-approve-all[aria-pressed="true"] { color: var(--accent); border-color: var(--hover-border); background: var(--selected-bg); }
 .ai-actions { display: flex; gap: 4px; }
+.ai-controls { flex-wrap: wrap; }
+#ai-history-clear { margin-top: 5px; }
 #ai-status { margin: 4px 0 6px; font-size: 10px; color: var(--secondary); }
 #ai-selection { display: block; width: 100%; resize: vertical; margin: 4px 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 11px Consolas, "Malgun Gothic", monospace; }
 .ai-panel pre { margin: 4px 0; padding: 4px; max-height: 155px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--border); font: 11px Consolas, "Malgun Gothic", monospace; }

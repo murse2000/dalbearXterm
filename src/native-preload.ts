@@ -1,5 +1,5 @@
 import type { Api, AppEvent, MenuAction, SavedCommand, Theme } from './model';
-import type { AiRequest } from './ai-panel';
+import type { AiRequest, AiStatus } from './ai-panel';
 
 const bridge = (window as unknown as { chrome: { webview: { postMessage(message: unknown): void; addEventListener(name: string, listener: (event: MessageEvent) => void): void } } }).chrome.webview;
 let sequence = 0;
@@ -37,12 +37,13 @@ const api: Api = {
   clipboardRead: () => invoke('clipboard-read', undefined, true),
   clipboardWrite: text => invoke('clipboard-write', text, true),
   ai: Object.freeze({
-    status: () => invoke<{ enabled: boolean; command: string }>('mcp-status'),
-    enable: (enabled: boolean) => invoke<{ enabled: boolean; command: string }>(enabled ? 'mcp-enable' : 'mcp-disable'),
-    share: (output: { title: string; text: string } | null) => invoke<{ enabled: boolean; command: string }>(output ? 'mcp-share' : 'mcp-clear', output),
-    watch: (id: string, enabled: boolean, title: string) => invoke<{ enabled: boolean; command: string }>('mcp-watch', { id, enabled, title }),
+    status: () => invoke<AiStatus>('mcp-status'),
+    enable: (enabled: boolean) => invoke<AiStatus>(enabled ? 'mcp-enable' : 'mcp-disable'),
+    approveSends: (enabled: boolean) => invoke<AiStatus>('mcp-approve-sends', { enabled }),
+    share: (output: { title: string; text: string } | null) => invoke<AiStatus>(output ? 'mcp-share' : 'mcp-clear', output),
+    watch: (id: string, enabled: boolean, title: string) => invoke<AiStatus>('mcp-watch', { id, enabled, title }),
     claim: (id: string, immediate: boolean) => invoke<boolean>('mcp-claim', { id, immediate }),
-    resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<{ enabled: boolean; command: string }>('mcp-resolve', { id, accepted, message, output }),
+    resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<AiStatus>('mcp-resolve', { id, accepted, message, output }),
     onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }
   }),
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),

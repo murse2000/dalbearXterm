@@ -2,16 +2,18 @@ export interface AiRequest {
   id: string;
   action: string;
   target: string;
+  tabId: string | null;
   value: string;
   eol: 'cr' | 'lf' | 'crlf' | 'none';
   immediate: boolean;
   expires: number;
 }
 
-interface AiStatus { enabled: boolean; command: string }
+export interface AiStatus { enabled: boolean; command: string; approveAllSends: boolean }
 export interface AiApi {
   status(): Promise<AiStatus>;
   enable(enabled: boolean): Promise<AiStatus>;
+  approveSends(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
   watch(id: string, enabled: boolean, title: string): Promise<AiStatus>;
   claim(id: string, immediate: boolean): Promise<boolean>;
@@ -35,11 +37,12 @@ export const aiLabels: Record<string, string> = {
   read_output: '최근 터미널 출력 공유', send_key: '터미널 키 전송', send_hex: 'HEX 바이트 전송'
 };
 
-export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { destination?: string; preview?: string; execute(): Promise<AiResult> }, onEnabled: (enabled: boolean) => void): void {
+export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onEnabled: (enabled: boolean) => void): void {
   const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = find('ai-panel');
   const toggle = find<HTMLButtonElement>('ai-toggle');
   const power = find<HTMLButtonElement>('ai-power');
+  const approveAll = find<HTMLButtonElement>('ai-approve-all');
   const status = find('ai-status');
   const shared = find('ai-shared');
   const draft = find<HTMLTextAreaElement>('ai-selection');
@@ -48,8 +51,10 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   const config = find<HTMLButtonElement>('ai-config');
   const requests = find('ai-requests');
   const history = find('ai-history');
+  const historyClear = find<HTMLButtonElement>('ai-history-clear');
   const cards = new Map<string, HTMLElement>();
   let enabled = false;
+  let approveAllSends = false;
   let command = '';
   function open(show: boolean) {
     panel.hidden = !show;
@@ -57,9 +62,12 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   }
   function update(answer: AiStatus) {
     enabled = answer.enabled;
+    approveAllSends = answer.approveAllSends;
     command = answer.command;
     power.textContent = enabled ? 'MCP 끄기' : 'MCP 켜기';
-    status.textContent = enabled ? 'MCP 연결 허용 중 · 화면 조작과 로컬 IP 조회 즉시 실행' : 'MCP 꺼짐';
+    approveAll.hidden = !enabled;
+    approveAll.setAttribute('aria-pressed', String(approveAllSends));
+    status.textContent = enabled ? (approveAllSends ? 'MCP 연결 허용 중 · 모든 전송 승인됨' : 'MCP 연결 허용 중 · 전송 시 개별 승인') : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
     onEnabled(enabled);
@@ -71,15 +79,27 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     cards.get(id)?.remove(); cards.delete(id);
     toggle.textContent = cards.size ? `AI (${cards.size})` : 'AI';
   }
+  function clearHistory() {
+    history.replaceChildren();
+    historyClear.hidden = true;
+  }
   toggle.hidden = false;
   toggle.onclick = () => open(Boolean(panel.hidden));
   find('ai-close').onclick = () => open(false);
+  historyClear.onclick = clearHistory;
   power.onclick = () => { void run(async () => {
     power.disabled = true;
+    approveAll.disabled = true;
     try {
       update(await api.enable(!enabled));
-      if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; history.replaceChildren(); for (const id of cards.keys()) remove(id); }
-    } finally { power.disabled = false; }
+      if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; clearHistory(); for (const id of cards.keys()) remove(id); }
+    } finally { power.disabled = false; approveAll.disabled = false; }
+  }); };
+  approveAll.onclick = () => { void run(async () => {
+    power.disabled = true;
+    approveAll.disabled = true;
+    try { update(await api.approveSends(!approveAllSends)); }
+    finally { power.disabled = false; approveAll.disabled = false; }
   }); };
   config.onclick = () => { void run(async () => {
     if (!command) command = (await api.status()).command;
@@ -111,7 +131,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     const send = ['send_text', 'send_key', 'send_hex'].includes(request.action);
     const detail = document.createElement('pre');
     const ending = request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
-    detail.textContent = [[request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? request.value].filter(Boolean).join('\n');
+    detail.textContent = [[prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? request.value].filter(Boolean).join('\n');
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';
@@ -121,15 +141,20 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
       accept.disabled = reject.disabled = true;
       try {
         if (!approved) { await api.resolve(request.id, false, '사용자가 요청을 거절했습니다.'); return; }
-        if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) throw new Error('요청이 만료되었습니다.');
+        if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) {
+          const message = send && request.immediate ? '요청이 만료되었거나 전체 전송 승인이 해제되었습니다.' : '요청이 만료되었습니다.';
+          await api.resolve(request.id, false, message);
+          throw new Error(message);
+        }
         try {
           const result = await prepared.execute();
           const { message, output } = typeof result === 'string' ? { message: result, output: undefined } : result;
           if ((send || request.immediate) && enabled) {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove();
-            completed.querySelector('strong')!.textContent = request.immediate ? `즉시 실행 · ${heading.textContent}` : message;
+            completed.querySelector('strong')!.textContent = request.immediate ? (send ? `전체 승인 · ${message}` : `즉시 실행 · ${heading.textContent}`) : message;
             history.prepend(completed);
+            historyClear.hidden = false;
             if (history.children.length > 6) history.lastElementChild?.remove();
           }
           await api.resolve(request.id, true, message, output);

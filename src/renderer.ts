@@ -1003,12 +1003,18 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
 }
 function local(showIpv4 = false): Promise<string> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
 function split(): void { if (views.size < 2) return; homeSelected = false; secondaryId = secondaryId ? undefined : [...views.keys()].find(id => id !== activeId); renderWorkspace(); }
-function aiTarget(label: string, requireNamed = false): View {
+function aiTarget({ target: label, tabId }: AiRequest, requireTarget = false): View {
+  if (tabId) {
+    const view = views.get(tabId);
+    if (view) return view;
+    throw new Error('대상 탭을 찾을 수 없습니다. 열린 탭 목록을 다시 확인하세요.');
+  }
   const matches = label ? [...views.values()].filter(view => view.label === label) : [];
   if (matches.length === 1) return matches[0];
+  if (matches.length > 1) throw new Error('같은 이름의 탭이 여러 개입니다. 열린 탭 목록의 tabId를 지정하세요.');
   const current = activeId ? views.get(activeId) : undefined;
-  if (!label && !requireNamed && current) return current;
-  throw new Error('대상 탭 이름을 정확히 지정하세요. 이름이 같은 탭은 구분할 수 없습니다.');
+  if (!label && !requireTarget && current) return current;
+  throw new Error('대상 탭 ID 또는 정확한 이름을 지정하세요.');
 }
 function activateAiTab(view: View): void {
   activeId = view.id; homeSelected = false; renderWorkspace(); view.term.focus();
@@ -1030,16 +1036,16 @@ function terminalKey(view: View, key: string): Uint8Array {
   return new TextEncoder().encode(sequence);
 }
 async function executeAiAction(request: AiRequest, terminal?: View, savedProfile?: Profile): Promise<AiResult> {
-  const { action, target, value } = request;
+  const { action, value } = request;
   switch (action) {
     case 'list_tabs': return {
       message: '열린 터미널 탭을 확인했습니다.',
-      output: JSON.stringify([...views.values()].map(view => ({ name: view.label, kind: view.profile.kind, state: view.state, active: !homeSelected && view.id === activeId })))
+      output: JSON.stringify([...views.values()].map(view => ({ tabId: view.id, name: view.label, kind: view.profile.kind, state: view.state, active: !homeSelected && view.id === activeId })))
     };
     case 'home': element('home-tab').click(); break;
-    case 'switch_tab': activateAiTab(aiTarget(target, true)); break;
+    case 'switch_tab': activateAiTab(aiTarget(request, true)); break;
     case 'search': {
-      const view = aiTarget(target); activateAiTab(view);
+      const view = aiTarget(request); activateAiTab(view);
       view.searchOptions.regex = false;
       view.searchInput.value = value; findNext(view); view.searchInput.focus(); break;
     }
@@ -1065,7 +1071,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'new_serial': showDialog('serial'); break;
     case 'new_local': await local(); break;
     case 'show_local_ipv4': await local(true); return '로컬 PowerShell에 IPv4 조회를 시작했습니다.';
-    case 'disconnect': await api.disconnect(aiTarget(target, true).id); break;
+    case 'disconnect': await api.disconnect(aiTarget(request, true).id); break;
     case 'reconnect': {
       const view = terminal!;
       if (connectionOpen(view)) throw new Error('이미 연결 중인 탭입니다.');
@@ -1083,7 +1089,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       activateAiTab(view);
       return '전송 완료';
     }
-    case 'show_sftp': await showFiles(aiTarget(target)); break;
+    case 'show_sftp': await showFiles(aiTarget(request)); break;
     case 'show_settings': openTerminalSettings(); break;
     case 'toggle_split': split(); break;
     case 'show_palette': openCommandPalette(); break;
@@ -1091,23 +1097,23 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'toggle_sidebar': toggleSessions(); break;
     case 'refresh_ports': await refreshPorts(); break;
     case 'toggle_hex': {
-      const view = aiTarget(target); activateAiTab(view);
+      const view = aiTarget(request); activateAiTab(view);
       view.hexMode = !view.hexMode; view.hex.hidden = !view.hexMode; scheduleHex(view); break;
     }
     case 'show_signals': {
-      const view = aiTarget(target, true);
+      const view = aiTarget(request, true);
       if (view.profile.kind !== 'serial') throw new Error('시리얼 탭을 지정하세요.');
       activateAiTab(view);
       view.pane.querySelector<HTMLButtonElement>('button[title="DTR/RTS/BREAK 제어 표시"][aria-pressed="false"]')?.click(); break;
     }
-    case 'choose_log': await api.logStart(aiTarget(target, true).id); break;
-    case 'stop_log': await api.logStop(aiTarget(target, true).id); break;
+    case 'choose_log': await api.logStart(aiTarget(request, true).id); break;
+    case 'stop_log': await api.logStop(aiTarget(request, true).id); break;
     case 'choose_upload': {
-      const view = aiTarget(target, true);
+      const view = aiTarget(request, true);
       if (filesId !== view.id) await showFiles(view);
       await api.upload(view.id, input('remote-path').value); break;
     }
-    case 'close_tab': await closeView(aiTarget(target, true).id); break;
+    case 'close_tab': await closeView(aiTarget(request, true).id); break;
     default: throw new Error('지원하지 않는 조작입니다.');
   }
   return '앱 조작을 적용했습니다.';
@@ -1118,7 +1124,8 @@ if (api.ai) mountAiPanel(api.ai, () => {
   if (!view) throw new Error('터미널에서 공유할 텍스트를 먼저 선택하세요.');
   return { title: view.label, text: view.term.getSelection() };
 }, request => {
-  const terminal = ['send_text', 'send_key', 'send_hex', 'reconnect', 'clear_terminal', 'read_output'].includes(request.action) ? aiTarget(request.target, true) : undefined;
+  const terminal = request.tabId || ['send_text', 'send_key', 'send_hex', 'reconnect', 'clear_terminal', 'read_output'].includes(request.action) ? aiTarget(request, true) : undefined;
+  const targetLabel = terminal && request.tabId ? `${terminal.label} · ${terminal.id.slice(0, 8)}` : undefined;
   const savedProfile = ['open_session', 'connect_saved'].includes(request.action) ? aiProfile(request.value) : undefined;
   const profile = terminal?.profile ?? savedProfile;
   const destination = profile && description(profile);
@@ -1132,10 +1139,10 @@ if (api.ai) mountAiPanel(api.ai, () => {
       if (line || lines.length || index < buffer.baseY) lines.push(line);
     }
     const output = lines.reverse().join('\n').trimEnd().slice(-8000);
-    return { destination, preview: output || '표시할 출력이 없습니다.', execute: async () => ({ message: '공유한 최근 터미널 출력입니다.', output }) };
+    return { targetLabel, destination, preview: output || '표시할 출력이 없습니다.', execute: async () => ({ message: '공유한 최근 터미널 출력입니다.', output }) };
   }
-  return { destination, execute: () => {
-    if (terminal && (views.get(terminal.id) !== terminal || terminal.label !== request.target)) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
+  return { targetLabel, destination, execute: () => {
+    if (terminal && (views.get(terminal.id) !== terminal || (!request.tabId && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
     return executeAiAction(request, terminal, savedProfile);
   } };
 }, enabled => {

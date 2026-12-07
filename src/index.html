@@ -60,7 +60,7 @@
       <section id="workspace" class="workspace" hidden></section>
       </div><aside id="ai-panel" class="ai-panel" aria-label="AI 작업 영역" hidden>
         <header><strong>AI 작업 영역</strong><button id="ai-close" class="icon-button" type="button" aria-label="AI 작업 영역 닫기">×</button></header>
-        <div class="ai-actions"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button></div>
+        <div class="ai-actions ai-controls"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button><button id="ai-approve-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 텍스트·키·HEX 전송을 승인합니다." hidden>모든 전송 승인</button></div>
         <p id="ai-status" role="status">MCP 꺼짐</p>
         <section id="ai-sharing" hidden>
           <div class="ai-live"><button id="ai-watch" type="button" disabled>이 탭의 새 출력 공유</button><span id="ai-watch-target"></span></div>
@@ -70,6 +70,7 @@
           <pre id="ai-shared" aria-label="현재 공유 중인 내용" hidden></pre>
         </section>
         <div id="ai-requests" aria-label="AI 승인 요청"></div>
+        <button id="ai-history-clear" type="button" hidden>승인 내역 지우기</button>
         <div id="ai-history" aria-label="최근 AI 실행"></div>
       </aside></div>
     </main>

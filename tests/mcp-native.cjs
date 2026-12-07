@@ -10,12 +10,15 @@ async function checkMcp(page, appExe, settings, screenshots) {
   const request = (action, args) => call('request_app_action', { action, ...args });
   const result = async promise => JSON.parse((await promise).content[0].text);
   const card = page.locator('#ai-requests .ai-request');
+  const approveAll = page.locator('#ai-approve-all');
+  const clearHistory = page.locator('#ai-history-clear');
   await client.connect(transport);
   try {
     assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_shared_output', 'read_live_output', 'request_app_action']);
     assert.equal((await call('read_shared_output')).isError, true);
     await page.locator('#ai-toggle').click(); await page.locator('#ai-power').click();
     await page.locator('#ai-sharing').waitFor();
+    assert.equal(await approveAll.getAttribute('aria-pressed'), 'false');
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
     const before = await page.locator('#theme-select').inputValue();
     const denied = request('set_theme', { value: before === 'light' ? 'dark' : 'light' });
@@ -65,14 +68,29 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal(deniedReply.accepted, false);
     assert.equal(deniedReply.output, undefined);
 
-    const hexSent = request('send_hex', { target: label, value: '44 41 4c 42 45 41 52 5f 48 45 58' });
-    await card.getByRole('button', { name: '승인하고 전송' }).click();
-    assert.equal((await result(hexSent)).accepted, true);
+    assert.equal((await request('approve_sends', { value: 'true' })).isError, true);
+    await approveAll.click();
+    await page.locator('#ai-approve-all[aria-pressed="true"]').waitFor();
+    assert.equal((await result(request('send_text', { target: label, value: 'DALBEAR_AUTO_TEXT', eol: 'cr' }))).accepted, true);
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_AUTO_TEXT\r'));
+    assert.equal((await result(request('send_hex', { target: label, value: '44 41 4c 42 45 41 52 5f 48 45 58' }))).accepted, true);
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_HEX'));
-    const keySent = request('send_key', { target: label, value: 'enter' });
-    await card.getByRole('button', { name: '승인하고 전송' }).click();
-    assert.equal((await result(keySent)).accepted, true);
+    assert.equal((await result(request('send_key', { target: label, value: 'enter' }))).accepted, true);
     await page.waitForFunction(() => window.__received.includes('수신: \r'));
+    assert.equal(await card.count(), 0);
+    assert.equal(await page.getByText('전체 승인 · 전송 완료', { exact: true }).count(), 3);
+
+    const pendingRead = request('read_output', { target: label });
+    await card.getByRole('button', { name: '승인하고 공유' }).waitFor();
+    await clearHistory.click();
+    assert.equal(await page.locator('#ai-history .ai-request').count(), 0);
+    assert.equal(await clearHistory.isVisible(), false);
+    assert.equal(await card.count(), 1);
+    assert.match(await page.locator('.session-pane:not([hidden]) .xterm-rows').innerText(), /DALBEAR_HEX/);
+    await card.getByRole('button', { name: '거절' }).click();
+    assert.equal((await result(pendingRead)).accepted, false);
+    await approveAll.click();
+    await page.locator('#ai-approve-all[aria-pressed="false"]').waitFor();
 
     assert.deepEqual((await result(call('read_live_output'))).tabs, []);
     await page.locator('#ai-watch').click();
@@ -115,8 +133,35 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal(await card.count(), 0);
     assert.match(await page.locator('#ai-history').innerText(), /즉시 실행 · 로컬 IPv4 확인/);
     await ipv4Tab.getByRole('button', { name: /닫기/ }).click();
+    await approveAll.click();
+    await page.locator('#ai-approve-all[aria-pressed="true"]').waitFor();
+    assert.equal((await result(request('new_local'))).accepted, true);
+    assert.equal((await result(request('new_local'))).accepted, true);
+    const localTabs = JSON.parse((await result(request('list_tabs'))).output).filter(tab => tab.name === '로컬 PowerShell');
+    assert.equal(localTabs.length, 2);
+    const [firstLocal, secondLocal] = localTabs;
+    assert.notEqual(firstLocal.tabId, secondLocal.tabId);
+    const ambiguous = await result(request('switch_tab', { target: firstLocal.name }));
+    assert.equal(ambiguous.accepted, false);
+    assert.match(ambiguous.message, /tabId/);
+    assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
+    assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, firstLocal.tabId);
+    const sentToSecond = await result(request('send_text', { tabId: secondLocal.tabId, value: "Write-Output 'DALBEAR_DUPLICATE_TAB_OK'", eol: 'cr' }));
+    assert.equal(sentToSecond.accepted, true);
+    assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, secondLocal.tabId);
+    const activeRows = page.locator('.session-pane:not([hidden]) .xterm-rows');
+    await activeRows.getByText('DALBEAR_DUPLICATE_TAB_OK', { exact: true }).waitFor();
+    assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
+    assert.equal(await activeRows.getByText('DALBEAR_DUPLICATE_TAB_OK', { exact: true }).count(), 0);
+    const duplicateTabs = page.locator('.tab').filter({ hasText: '로컬 PowerShell' });
+    await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
+    await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
     assert.equal((await request('show_local_ipv4')).isError, true);
+    await page.locator('#ai-power').click();
+    await page.locator('#ai-approve-all[aria-pressed="false"]').waitFor();
+    assert.equal(await clearHistory.isVisible(), false);
+    await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
     await page.locator('#ai-close').click();
   } finally { await client.close(); }
 }
