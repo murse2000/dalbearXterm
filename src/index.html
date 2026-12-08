@@ -62,6 +62,7 @@
         <header><strong>AI 작업 영역</strong><button id="ai-close" class="icon-button" type="button" aria-label="AI 작업 영역 닫기">×</button></header>
         <div class="ai-actions ai-controls"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button><button id="ai-approve-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 텍스트·키·HEX 전송을 승인합니다." hidden>모든 전송 승인</button></div>
         <p id="ai-status" role="status">MCP 꺼짐</p>
+        <p id="ai-pinned-tab" role="status" hidden></p>
         <section id="ai-sharing" hidden>
           <div class="ai-live"><button id="ai-watch-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 현재 탭과 새로 여는 탭의 새 출력을 공유합니다.">모든 탭의 새 출력 공유</button></div>
           <div class="ai-live"><button id="ai-watch" type="button" disabled>이 탭의 새 출력 공유</button><span id="ai-watch-target"></span></div>
@@ -76,6 +77,7 @@
       </aside></div>
     </main>
   </div>
+  <button id="ai-tab-menu" type="button" popover></button>
   <dialog id="new-session-dialog" aria-labelledby="new-session-title">
     <form method="dialog">
       <div class="dialog-heading"><h2 id="new-session-title">새 연결</h2><button type="submit" class="icon-button" aria-label="닫기">×</button></div>

@@ -15,7 +15,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
   const clearHistory = page.locator('#ai-history-clear');
   await client.connect(transport);
   try {
-    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_shared_output', 'read_live_output', 'request_app_action']);
+    assert.deepEqual((await client.listTools()).tools.map(tool => tool.name), ['read_shared_output', 'read_live_output', 'list_tabs', 'request_app_action']);
     assert.equal((await call('read_shared_output')).isError, true);
     await page.locator('#ai-toggle').click(); await page.locator('#ai-power').click();
     await page.locator('#ai-sharing').waitFor();
@@ -24,6 +24,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
     const before = await page.locator('#theme-select').inputValue();
     const denied = request('set_theme', { value: before === 'light' ? 'dark' : 'light' });
+    await card.getByText('앱 조작 승인 대기 · 이 조작에는 개별 승인이 필요합니다.').waitFor();
     await card.getByRole('button', { name: '거절' }).click();
     assert.equal((await result(denied)).accepted, false);
     assert.equal(await page.locator('#theme-select').inputValue(), before);
@@ -61,7 +62,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
 
     const read = request('read_output', { target: label });
-    await card.waitFor();
+    await card.getByText('출력 공유 승인 대기 · 기존 출력에 접근합니다.').waitFor();
     assert.match(await card.locator('pre').innerText(), /DALBEAR_MCP_SEND_OK/);
     await card.getByRole('button', { name: '승인하고 공유' }).click();
     assert.match((await result(read)).output, /DALBEAR_MCP_SEND_OK/);
@@ -128,6 +129,8 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(await card.locator('pre').textContent(), /DALBEAR_BATCH_ONE\nDALBEAR_BATCH_TWO/);
     await page.evaluate(tabId => window.terminal.write(tabId, new TextEncoder().encode('DALBEAR_DURING_APPROVAL\r\n')), sharedTab.tabId);
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_DURING_APPROVAL\r\n'));
+    await card.getByText('전송 승인 대기 · 요청 시 개별 승인 모드였습니다.').waitFor();
+    assert.equal((await result(call('list_tabs', {}, 5000))).accepted, true);
     const whilePending = await result(call('read_live_output', { tabId: sharedTab.tabId, cursor: live.nextCursor }, 5000));
     assert.match(whilePending.text, /DALBEAR_DURING_APPROVAL/);
     assert.doesNotMatch(whilePending.text, /DALBEAR_BATCH_ONE/);
@@ -209,7 +212,15 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(ambiguous.message, /tabId/);
     assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
     assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, firstLocal.tabId);
-    const sentToSecond = await result(request('send_batch', { tabId: secondLocal.tabId, commands: ["Write-Output 'DALBEAR_DUPLICATE_TAB_OK'", "Write-Output 'DALBEAR_LOCAL_BATCH_OK'"], eol: 'cr' }));
+    const pinnedTab = page.locator(`.tab[data-session-id="${secondLocal.tabId}"]`);
+    await pinnedTab.click({ button: 'right' });
+    await page.getByRole('button', { name: 'AI 작업 탭으로 지정' }).click();
+    await page.locator('#ai-pinned-tab').filter({ hasText: /로컬 PowerShell/ }).waitFor();
+    assert.equal(JSON.parse((await result(call('list_tabs'))).output).find(tab => tab.aiPinned).tabId, secondLocal.tabId);
+    const wrongTab = await result(request('send_text', { tabId: firstLocal.tabId, value: 'DALBEAR_WRONG_TAB' }));
+    assert.equal(wrongTab.accepted, false);
+    assert.match(wrongTab.message, /고정/);
+    const sentToSecond = await result(request('send_batch', { commands: ["Write-Output 'DALBEAR_DUPLICATE_TAB_OK'", "Write-Output 'DALBEAR_LOCAL_BATCH_OK'"], eol: 'cr' }));
     assert.equal(sentToSecond.accepted, true);
     assert.equal(JSON.parse((await result(request('list_tabs'))).output).find(tab => tab.active).tabId, secondLocal.tabId);
     const activeRows = page.locator('.session-pane:not([hidden]) .xterm-rows');
@@ -220,7 +231,11 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal((await result(request('switch_tab', { tabId: firstLocal.tabId }))).accepted, true);
     assert.equal(await activeRows.getByText('DALBEAR_DUPLICATE_TAB_OK', { exact: true }).count(), 0);
     const duplicateTabs = page.locator('.tab').filter({ hasText: '로컬 PowerShell' });
-    await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
+    await pinnedTab.getByRole('button', { name: /닫기/ }).click();
+    await page.locator('#ai-pinned-tab').filter({ hasText: /전송 중지/ }).waitFor();
+    const afterClose = await result(request('send_text', { tabId: firstLocal.tabId, value: 'DALBEAR_AFTER_CLOSE' }));
+    assert.equal(afterClose.accepted, false);
+    assert.match(afterClose.message, /다시 지정/);
     await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
     await watchAll.click();
     await page.locator('#ai-watch-all[aria-pressed="false"]').waitFor();

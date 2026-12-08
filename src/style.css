@@ -282,7 +282,9 @@ body.split .search-box { flex-basis: 65px; }
 .ai-actions { display: flex; gap: 4px; }
 .ai-controls { flex-wrap: wrap; }
 #ai-history-clear { margin-top: 5px; }
-#ai-status { margin: 4px 0 6px; font-size: 10px; color: var(--secondary); }
+#ai-tab-menu { position: fixed; inset: auto; margin: 0; padding: 4px 8px; }
+.ai-approval-reason { display: block; margin: 2px 0; color: var(--secondary); }
+#ai-pinned-tab, #ai-status { margin: 4px 0 6px; font-size: 10px; color: var(--secondary); }
 #ai-selection { display: block; width: 100%; resize: vertical; margin: 4px 0; border: 1px solid var(--border); background: var(--surface); color: var(--text); font: 11px Consolas, "Malgun Gothic", monospace; }
 .ai-panel pre { margin: 4px 0; padding: 4px; max-height: 155px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--border); font: 11px Consolas, "Malgun Gothic", monospace; }
 .ai-request { margin-top: 5px; padding: 5px; border: 1px solid var(--border); background: var(--surface); }

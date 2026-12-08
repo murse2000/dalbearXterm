@@ -41,6 +41,10 @@ export const aiLabels: Record<string, string> = {
   read_output: '최근 터미널 출력 공유', send_key: '터미널 키 전송', send_hex: 'HEX 바이트 전송'
 };
 
+export function isAiSend(action: string): boolean {
+  return ['send_text', 'send_batch', 'send_key', 'send_hex'].includes(action);
+}
+
 export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onStatus: (status: AiStatus) => void): void {
   const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = find('ai-panel');
@@ -133,7 +137,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     try { prepared = prepare(request); }
     catch (error) { void run(async () => { await api.resolve(request.id, false, (error as Error).message); }); return; }
     const batch = request.action === 'send_batch';
-    const send = batch || ['send_text', 'send_key', 'send_hex'].includes(request.action);
+    const send = isAiSend(request.action);
     const detail = document.createElement('pre');
     const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
     const text = batch ? request.value.replace(/\r\n?/g, '\n') : request.value;
@@ -155,9 +159,9 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
         try {
           const result = await prepared.execute();
           const { message, output } = typeof result === 'string' ? { message: result, output: undefined } : result;
-          if ((send || request.immediate) && enabled) {
+          if ((send || request.immediate) && enabled && request.action !== 'list_tabs') {
             const completed = card.cloneNode(true) as HTMLElement;
-            completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove();
+            completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove(); completed.querySelector('.ai-approval-reason')?.remove();
             completed.querySelector('strong')!.textContent = request.immediate ? (send ? `전체 승인 · ${message}` : `즉시 실행 · ${heading.textContent}`) : message;
             history.prepend(completed);
             historyClear.hidden = false;
@@ -169,6 +173,12 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
       } finally { remove(request.id); }
     };
     if (request.immediate) { void run(() => respond(true)); return; }
+    const reason = document.createElement('small');
+    reason.className = 'ai-approval-reason';
+    reason.textContent = send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
+      : request.action === 'read_output' ? '출력 공유 승인 대기 · 기존 출력에 접근합니다.'
+      : '앱 조작 승인 대기 · 이 조작에는 개별 승인이 필요합니다.';
+    heading.after(reason);
     actions.append(reject, accept); card.append(actions); requests.append(card); cards.set(request.id, card);
     toggle.textContent = `AI (${cards.size})`;
     accept.onclick = () => { void run(() => respond(true)); };

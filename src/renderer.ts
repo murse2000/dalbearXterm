@@ -6,7 +6,7 @@ import { HexHistory } from './hex-history';
 import { createLogFilter } from './log-filter';
 import { terminalThemes } from './theme';
 import { homeTextColor, readHomeLogo } from './home-appearance';
-import { mountAiPanel, type AiRequest, type AiResult } from './ai-panel';
+import { isAiSend, mountAiPanel, type AiRequest, type AiResult } from './ai-panel';
 import { encodeSend, displaySchema, highlightSchema, profileSchema, workspaceSchema, DEFAULT_DISPLAY, type Api, type AppEvent, type Credentials, type Profile, type ConnectionState, type PortInfo, type Theme, type HomeAppearance, type SavedCommand, type Display, type Highlight, type Workspace } from './model';
 
 declare global { interface Window { terminal: Api } }
@@ -21,6 +21,7 @@ let workspaceBusy = false;
 let workspaceConnection: ((id?: string) => void) | undefined;
 let liveOutputBusy = false;
 let shareAllOutput = false;
+let aiPinnedTab: { id: string } | undefined;
 let ports: PortInfo[] = [];
 let activeId: string | undefined;
 let secondaryId: string | undefined;
@@ -678,6 +679,23 @@ function renderTab(view: View, home: boolean): HTMLElement {
   const close = document.createElement('span'); close.textContent = '×'; close.className = 'close'; close.title = '세션 닫기'; close.setAttribute('role', 'button'); close.ariaLabel = '세션 닫기';
   const activate = (): void => { activeId = view.id; homeSelected = false; renderWorkspace(); view.term.focus(); };
   tab.addEventListener('click', activate);
+  if (api.ai) tab.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    const menu = element<HTMLButtonElement>('ai-tab-menu');
+    const pinned = aiPinnedTab?.id === view.id;
+    menu.textContent = pinned ? 'AI 작업 탭 고정 해제' : 'AI 작업 탭으로 지정';
+    menu.onclick = () => {
+      menu.hidePopover();
+      if (views.get(view.id) !== view) return;
+      aiPinnedTab = pinned ? undefined : { id: view.id };
+      renderWorkspace();
+    };
+    menu.showPopover();
+    const rect = tab.getBoundingClientRect();
+    menu.style.left = Math.max(0, Math.min(event.clientX || rect.left, innerWidth - menu.offsetWidth)) + 'px';
+    menu.style.top = Math.max(0, Math.min(event.clientY || rect.bottom, innerHeight - menu.offsetHeight)) + 'px';
+    menu.focus();
+  });
   tab.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activate(); }
     else if (event.key === 'F2') { event.preventDefault(); startTabRename(view); }
@@ -899,6 +917,10 @@ function renderLiveOutput(): void {
   toggle.setAttribute('aria-pressed', String(sharing));
   toggle.disabled = shareAllOutput || liveOutputBusy || !current || (!sharing && current.state !== 'connected');
   element('ai-watch-target').textContent = current?.label ?? '';
+  const pinStatus = element('ai-pinned-tab');
+  const pinned = aiPinnedTab && views.get(aiPinnedTab.id);
+  pinStatus.hidden = !aiPinnedTab;
+  pinStatus.textContent = pinned ? 'AI 작업 탭 · ' + pinned.label + ' · ' + pinned.id.slice(0, 8) : 'AI 전송 중지 · 닫힌 작업 탭을 다시 지정하세요.';
 }
 function renderWorkspaces(): void {
   const list = element<HTMLSelectElement>('workspaces-list');
@@ -1043,7 +1065,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
   switch (action) {
     case 'list_tabs': return {
       message: '열린 터미널 탭을 확인했습니다.',
-      output: JSON.stringify([...views.values()].map(view => ({ tabId: view.id, name: view.label, kind: view.profile.kind, state: view.state, active: !homeSelected && view.id === activeId })))
+      output: JSON.stringify([...views.values()].map(view => ({ tabId: view.id, name: view.label, kind: view.profile.kind, state: view.state, active: !homeSelected && view.id === activeId, aiPinned: view.id === aiPinnedTab?.id })))
     };
     case 'home': element('home-tab').click(); break;
     case 'switch_tab': activateAiTab(aiTarget(request, true)); break;
@@ -1128,8 +1150,18 @@ if (api.ai) mountAiPanel(api.ai, () => {
   if (!view) throw new Error('터미널에서 공유할 텍스트를 먼저 선택하세요.');
   return { title: view.label, text: view.term.getSelection() };
 }, request => {
-  const terminal = request.tabId || ['send_text', 'send_batch', 'send_key', 'send_hex', 'reconnect', 'clear_terminal', 'read_output'].includes(request.action) ? aiTarget(request, true) : undefined;
-  const targetLabel = terminal && request.tabId ? `${terminal.label} · ${terminal.id.slice(0, 8)}` : undefined;
+  const sendRequest = isAiSend(request.action);
+  const pin = aiPinnedTab;
+  const pinned = sendRequest && pin ? views.get(pin.id) : undefined;
+  if (sendRequest && pin) {
+    if (!pinned) throw new Error('AI 작업 탭이 닫혔습니다. 사용할 탭을 다시 지정하세요.');
+    if ((request.tabId && request.tabId !== pinned.id) || (request.target && request.target !== pinned.label)) {
+      throw new Error('AI 작업 탭이 고정되어 있습니다. 고정된 탭의 ID를 지정하거나 대상을 생략하세요.');
+    }
+  }
+  const needsTarget = request.tabId || sendRequest || ['reconnect', 'clear_terminal', 'read_output'].includes(request.action);
+  const terminal = pinned ?? (needsTarget ? aiTarget(request, true) : undefined);
+  const targetLabel = terminal && (pinned || request.tabId) ? `${terminal.label} · ${terminal.id.slice(0, 8)}` : undefined;
   const savedProfile = ['open_session', 'connect_saved'].includes(request.action) ? aiProfile(request.value) : undefined;
   const profile = terminal?.profile ?? savedProfile;
   const destination = profile && description(profile);
@@ -1146,7 +1178,8 @@ if (api.ai) mountAiPanel(api.ai, () => {
     return { targetLabel, destination, preview: output || '표시할 출력이 없습니다.', execute: async () => ({ message: '공유한 최근 터미널 출력입니다.', output }) };
   }
   return { targetLabel, destination, execute: () => {
-    if (terminal && (views.get(terminal.id) !== terminal || (!request.tabId && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
+    if (sendRequest && aiPinnedTab !== pin) throw new Error('승인 대기 중에 AI 작업 탭이 변경되었습니다.');
+    if (terminal && (views.get(terminal.id) !== terminal || (!pinned && !request.tabId && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
     return executeAiAction(request, terminal, savedProfile);
   } };
 }, ({ enabled, shareAllOutput: shareAll }) => {
