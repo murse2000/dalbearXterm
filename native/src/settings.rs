@@ -245,6 +245,18 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
             if v.get("secondaryFirst").is_some() {
                 flag(&v, "secondaryFirst")?;
             }
+            if let Some(panes) = v.get("panes") {
+                let panes = panes.as_array().context("작업 공간의 분할 배치를 확인하세요.")?;
+                let active = Value::from(active);
+                ensure!(
+                    (2..=4).contains(&panes.len()) && panes.contains(&active)
+                        && panes.iter().enumerate().all(|(index, pane)| {
+                            pane.as_u64().is_some_and(|position| position <= last)
+                                && !panes[..index].contains(pane)
+                        }),
+                    "작업 공간의 분할 배치를 확인하세요."
+                );
+            }
             &[
                 "id",
                 "name",
@@ -252,6 +264,7 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                 "active",
                 "secondary",
                 "secondaryFirst",
+                "panes",
             ]
         }
         "profiles" => {

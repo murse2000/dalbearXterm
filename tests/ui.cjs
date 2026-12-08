@@ -62,7 +62,8 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.locator('.session-pane:not([hidden]) .session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
     await page.locator('.session-pane:not([hidden]) .sendbar input').fill('Write-Output DALBEAR_UI_PTY_OK'); await page.locator('.session-pane:not([hidden]) .sendbar button').click();
     await page.waitForFunction(() => window.__received.includes('DALBEAR_UI_PTY_OK'));
-    await page.locator('#split').click(); assert.equal(await page.locator('.session-pane:not([hidden])').count(), 2);
+    await page.locator('#split').click(); await page.locator('#split-menu [data-panes="2"]').click();
+    assert.equal(await page.locator('.session-pane:not([hidden])').count(), 2);
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_UI_PTY_OK')));
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_UI_LOG_OK')));
     await page.screenshot({ path: path.join(root, '03-connected-split.png') });

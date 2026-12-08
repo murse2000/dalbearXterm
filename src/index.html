@@ -16,7 +16,7 @@
     <button id="new-local" class="tool-button" data-icon="terminal"><span>로컬 터미널</span></button>
     <span class="toolbar-divider"></span>
     <button id="show-sessions" class="tool-button" data-icon="sessions" title="세션 패널 접기/펼치기" aria-expanded="true"><span>세션</span></button>
-    <button id="split" class="tool-button" data-icon="split" title="현재 세션과 다른 세션을 나란히 보기"><span>화면 분할</span></button>
+    <button id="split" class="tool-button" data-icon="split" title="화면 분할 개수 선택" aria-controls="split-menu" aria-expanded="false"><span>화면 분할</span></button>
     <button id="toolbar-files" class="tool-button" data-icon="files"><span>파일 전송</span></button>
     <button id="toolbar-log" class="tool-button" data-icon="log"><span>로그 저장</span></button>
     <span class="toolbar-divider"></span>
@@ -76,6 +76,12 @@
         <div id="ai-history" aria-label="최근 AI 실행"></div>
       </aside></div>
     </main>
+  </div>
+  <div id="split-menu" popover aria-label="화면 분할">
+    <button type="button" data-panes="1">분할 해제</button>
+    <button type="button" data-panes="2">2분할</button>
+    <button type="button" data-panes="3">3분할</button>
+    <button type="button" data-panes="4">4분할</button>
   </div>
   <button id="ai-tab-menu" type="button" popover></button>
   <dialog id="new-session-dialog" aria-labelledby="new-session-title">

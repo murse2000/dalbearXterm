@@ -15,8 +15,12 @@ export const workspaceSchema = z.object({
   tabs: z.array(profileSchema).min(1).max(50),
   active: z.number().int().nonnegative(),
   secondary: z.number().int().nonnegative().nullable(),
-  secondaryFirst: z.boolean().optional()
-}).refine(workspace => workspace.active < workspace.tabs.length && (workspace.secondary === null || (workspace.secondary < workspace.tabs.length && workspace.secondary !== workspace.active)), '작업 공간의 탭 배치를 확인하세요.');
+  secondaryFirst: z.boolean().optional(),
+  panes: z.array(z.number().int().nonnegative()).min(2).max(4).optional()
+}).refine(({ active, secondary, tabs, panes }) =>
+  active < tabs.length && (secondary === null || (secondary < tabs.length && secondary !== active)) &&
+  (!panes || (panes.includes(active) && panes.every(pane => pane < tabs.length) && new Set(panes).size === panes.length)),
+'작업 공간의 탭 배치를 확인하세요.');
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type SerialProfile = Extract<Profile, { kind: 'serial' }>;
 export type SSHProfile = Extract<Profile, { kind: 'ssh' }>;

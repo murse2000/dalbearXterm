@@ -93,21 +93,70 @@ async function freePort() {
           await page.locator('.tab-rename').press('Enter');
           await page.locator('#new-local').click();
           await page.waitForFunction(() => document.querySelectorAll('.tab').length === 2);
-          await page.locator('#split').click();
+          const visiblePanes = page.locator('.session-pane:not([hidden])');
+          const chooseSplit = async count => {
+            await page.locator('#split').click();
+            await page.locator(`#split-menu [data-panes="${count}"]`).click();
+            await page.locator(`#workspace[data-pane-count="${count}"]`).waitFor();
+            assert.equal(await visiblePanes.count(), count);
+            const positions = await visiblePanes.evaluateAll(panes => panes.map(pane => { const { x, y } = pane.getBoundingClientRect(); return x + ':' + y; }));
+            assert.equal(new Set(positions).size, count);
+          };
+          await chooseSplit(2);
+          for (const count of [3, 4]) {
+            await page.locator('#new-local').click();
+            await page.waitForFunction(count => document.querySelectorAll('.tab').length === count, count);
+            await chooseSplit(count);
+          }
+          const paneIds = async () => visiblePanes.evaluateAll(panes => panes.sort((a, b) => a.style.gridArea.localeCompare(b.style.gridArea)).map(pane => pane.dataset.sessionId));
+          const before = await paneIds();
+          await visiblePanes.locator('.details').first().dragTo(visiblePanes.locator('.terminal-wrap').last());
+          const after = await paneIds();
+          assert.notDeepEqual(after, before);
+          assert.deepEqual([...after].sort(), [...before].sort());
+          const tabOrder = await page.locator('.tab').evaluateAll(tabs => tabs.map(tab => tab.dataset.sessionId));
+          report.splitOrder = after.map(id => tabOrder.indexOf(id));
           await page.locator('#show-sessions').click();
           await page.locator('#workspaces-open').click();
           await page.locator('#workspace-name').fill('재실행 배치 검증');
           await page.locator('#workspace-save').click();
           await page.locator('#workspaces-list option').filter({ hasText: '재실행 배치 검증' }).waitFor({ state: 'attached' });
           await page.locator('#workspaces-close').click();
+          report.legacySplitOrder = await page.evaluate(async () => {
+            const saved = (await window.terminal.workspaces()).find(workspace => workspace.name === '재실행 배치 검증');
+            const { panes, ...legacy } = saved;
+            await window.terminal.saveWorkspace({ ...legacy, id: crypto.randomUUID(), name: '이전 분할 배치' });
+            return legacy.secondaryFirst ? [legacy.secondary, legacy.active] : [legacy.active, legacy.secondary];
+          });
         } else if (index === 1) {
           await selectTheme('light');
           await page.locator('#workspaces-open').click();
           await page.locator('#workspaces-list').selectOption({ label: '재실행 배치 검증' });
           await page.locator('#workspace-open-saved').click();
-          await page.waitForFunction(() => document.querySelectorAll('.session-pane:not([hidden])').length === 2);
-          assert.deepEqual(await page.locator('.tab-name').allTextContents(), ['작업 공간 첫 탭', '로컬 PowerShell']);
+          await page.locator('#workspace[data-pane-count="4"]').waitFor();
+          assert.deepEqual(await page.locator('.tab-name').allTextContents(), ['작업 공간 첫 탭', '로컬 PowerShell', '로컬 PowerShell', '로컬 PowerShell']);
+          const order = await page.evaluate(() => {
+            const tabs = [...document.querySelectorAll('.tab')].map(tab => tab.dataset.sessionId);
+            return [...document.querySelectorAll('.session-pane:not([hidden])')]
+              .sort((a, b) => a.style.gridArea.localeCompare(b.style.gridArea))
+              .map(pane => tabs.indexOf(pane.dataset.sessionId));
+          });
+          assert.deepEqual(order, report.splitOrder);
           assert.equal(await page.locator('.tab.active .tab-name').textContent(), '로컬 PowerShell');
+          await page.locator('.tab.active').getByRole('button', { name: '세션 닫기' }).click();
+          await page.locator('#workspace[data-pane-count="3"]').waitFor();
+          if (await page.locator('#show-sessions').getAttribute('aria-expanded') === 'false') await page.locator('#show-sessions').click();
+          await page.locator('#workspaces-open').click();
+          await page.locator('#workspaces-list').selectOption({ label: '이전 분할 배치' });
+          await page.locator('#workspace-open-saved').click();
+          await page.locator('#workspace[data-pane-count="2"]').waitFor();
+          const legacyOrder = await page.evaluate(() => {
+            const tabs = [...document.querySelectorAll('.tab')].map(tab => tab.dataset.sessionId);
+            return [...document.querySelectorAll('.session-pane:not([hidden])')]
+              .sort((a, b) => a.style.gridArea.localeCompare(b.style.gridArea))
+              .map(pane => tabs.indexOf(pane.dataset.sessionId));
+          });
+          assert.deepEqual(legacyOrder, report.legacySplitOrder);
         }
         for (let click = 0; click < 3; click++) {
           const start = performance.now(); await page.locator('#new-ssh').click(); await page.waitForFunction(() => document.querySelector('#connection-dialog').open);
@@ -161,7 +210,8 @@ async function freePort() {
         await page.locator('.session-pane:not([hidden]) .session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
         await page.locator('.session-pane:not([hidden]) .sendbar input').fill('Write-Output DALBEAR_NATIVE_PTY_OK'); await page.locator('.session-pane:not([hidden]) .sendbar button').click();
         await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_NATIVE_PTY_OK')));
-        await page.locator('#split').click(); assert.equal(await page.locator('.session-pane:not([hidden])').count(), 2);
+        await page.locator('#split').click(); await page.locator('#split-menu [data-panes="2"]').click();
+        assert.equal(await page.locator('.session-pane:not([hidden])').count(), 2);
         await page.evaluate(() => { window.__themeTerminals = [...document.querySelectorAll('.xterm')]; });
         for (const theme of ['dark', 'light']) {
           await selectTheme(theme);
@@ -198,6 +248,7 @@ async function freePort() {
         await page.screenshot({ path: path.join(root, '03-compact-small.png') });
         await page.setViewportSize(density.viewport);
         await page.screenshot({ path: path.join(root, '02-connected-split.png') }); await page.locator('#split').click();
+        await page.locator('#split-menu [data-panes="1"]').click();
         await connect(load, '연속 출력 측정');
         await page.locator('.session-pane:not([hidden]) .session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
         await page.evaluate(() => {

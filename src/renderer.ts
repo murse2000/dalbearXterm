@@ -24,7 +24,8 @@ let shareAllOutput = false;
 let aiPinnedTab: { id: string } | undefined;
 let ports: PortInfo[] = [];
 let activeId: string | undefined;
-let secondaryId: string | undefined;
+let splitPaneIds: string[] = [];
+let draggedPaneId: string | undefined;
 let filesId: string | undefined;
 let homeSelected = true;
 let toastTimer: ReturnType<typeof setTimeout>;
@@ -677,7 +678,7 @@ function renderTab(view: View, home: boolean): HTMLElement {
   const dot = document.createElement('span'); dot.className = `state-dot ${view.state}`;
   const name = document.createElement('span'); name.className = 'tab-name'; name.textContent = view.label;
   const close = document.createElement('span'); close.textContent = '×'; close.className = 'close'; close.title = '세션 닫기'; close.setAttribute('role', 'button'); close.ariaLabel = '세션 닫기';
-  const activate = (): void => { activeId = view.id; homeSelected = false; renderWorkspace(); view.term.focus(); };
+  const activate = (): void => activateAiTab(view);
   tab.addEventListener('click', activate);
   if (api.ai) tab.addEventListener('contextmenu', event => {
     event.preventDefault();
@@ -823,7 +824,33 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   const fitAddon = new FitAddon(); const search = new SearchAddon(); term.loadAddon(fitAddon); term.loadAddon(search);
   const pane = document.createElement('article'); pane.className = 'session-pane'; pane.dataset.sessionId = id;
   const toolbar = document.createElement('div'); toolbar.className = 'session-toolbar';
+  pane.dataset.sessionId = id;
   const detail = document.createElement('span'); detail.className = 'details'; detail.textContent = description(profile); detail.title = detail.textContent;
+  pane.addEventListener('pointerdown', event => {
+    if (event.target !== detail && id !== activeId && splitPaneIds.includes(id)) selectPane(id);
+  });
+  detail.addEventListener('dragstart', event => {
+    if (!splitPaneIds.includes(id) || !event.dataTransfer) { event.preventDefault(); return; }
+    draggedPaneId = id;
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('application/x-dalbear-pane', id);
+  });
+  detail.addEventListener('dragend', () => { draggedPaneId = undefined; });
+  pane.addEventListener('dragover', event => {
+    if (!draggedPaneId || draggedPaneId === id || !splitPaneIds.includes(id)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  });
+  pane.addEventListener('drop', event => {
+    if (!draggedPaneId || draggedPaneId === id) return;
+    const source = splitPaneIds.indexOf(draggedPaneId);
+    const destination = splitPaneIds.indexOf(id);
+    if (source < 0 || destination < 0) return;
+    event.preventDefault();
+    [splitPaneIds[source], splitPaneIds[destination]] = [splitPaneIds[destination], splitPaneIds[source]];
+    draggedPaneId = undefined;
+    renderWorkspace();
+  });
   const logButton = button('○ 로그', async () => view.log ? api.logStop(id) : api.logStart(id), '원본 바이트 및 타임스탬프 로그 저장');
   const reconnectButton = button('연결 종료', () => connectionOpen(view) ? api.disconnect(id) : reconnect(view));
   const searchBox = document.createElement('input'); searchBox.className = 'search-box'; searchBox.placeholder = '출력 검색'; searchBox.ariaLabel = '터미널 출력 검색';
@@ -865,7 +892,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
     sending = true; sendButton.disabled = true;
     void run(async () => { await send(view, bytes); recordHistory(view, text); command.value = ''; }).finally(() => { sending = false; sendButton.disabled = false; });
   });
-  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view); activeId = id; homeSelected = false; renderWorkspace(); term.open(host); view.observer.observe(wrap); fit(view);
+  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view); selectPane(id); term.open(host); view.observer.observe(wrap); fit(view);
   term.onScroll(() => scheduleHighlights(view));
   term.onResize(() => scheduleHighlights(view));
   // 전송 순서를 유지하고 실패한 명령을 재연결 후 재전송하지 않는다.
@@ -884,8 +911,10 @@ async function closeView(id: string): Promise<void> {
   await api.ai?.forgetTab(id);
   view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove();
   if (filesId === id) { filesId = undefined; sidebarMode('sessions'); }
-  if (activeId === id) activeId = [...views.keys()].at(-1);
-  if (secondaryId === id) secondaryId = undefined;
+  const index = splitPaneIds.indexOf(id);
+  splitPaneIds = splitPaneIds.filter(paneId => paneId !== id);
+  if (activeId === id) activeId = splitPaneIds[Math.min(index, splitPaneIds.length - 1)] ?? [...views.keys()].at(-1);
+  if (splitPaneIds.length < 2) splitPaneIds = [];
   renderWorkspace();
 }
 function renderWorkspace(): void {
@@ -896,11 +925,18 @@ function renderWorkspace(): void {
   const current = activeId ? views.get(activeId) : undefined;
   element<HTMLButtonElement>('toolbar-files').disabled = home || current?.profile.kind !== 'ssh' || current?.state !== 'connected';
   element<HTMLButtonElement>('toolbar-log').disabled = home || current?.state !== 'connected';
-  if (secondaryId === activeId) secondaryId = undefined;
-  document.body.classList.toggle('split', !!secondaryId);
+  const paneIds = splitPaneIds.length ? splitPaneIds : activeId ? [activeId] : [];
+  element('workspace').dataset.paneCount = String(paneIds.length);
+  document.body.classList.toggle('split', paneIds.length > 1);
   const tabs = element('tabs'); tabs.replaceChildren();
   for (const view of views.values()) {
-    view.pane.hidden = home || (view.id !== activeId && view.id !== secondaryId);
+    const position = paneIds.indexOf(view.id);
+    view.pane.hidden = home || position < 0;
+    view.pane.style.gridArea = ['a', 'b', 'c', 'd'][position] ?? '';
+    view.pane.classList.toggle('active-pane', view.id === activeId);
+    const grip = view.pane.querySelector<HTMLElement>('.details')!;
+    grip.draggable = paneIds.length > 1 && position >= 0;
+    grip.title = grip.draggable ? `${grip.textContent} · 드래그로 분할 창 위치 변경` : grip.textContent ?? '';
     scheduleHex(view);
     if (!view.pane.hidden) scheduleHighlights(view);
     tabs.append(renderTab(view, home));
@@ -943,14 +979,16 @@ function workspaceProfile(view: View): Profile {
 async function saveWorkspace(): Promise<void> {
   const tabs = [...views.values()];
   const active = Math.max(0, tabs.findIndex(view => view.id === activeId));
-  const secondary = tabs.findIndex(view => view.id === secondaryId);
+  const panes = splitPaneIds.map(id => tabs.findIndex(view => view.id === id));
+  const secondary = panes.find(index => index !== active) ?? -1;
   const name = value('workspace-name').trim();
   const previous = workspaces.find(workspace => workspace.name === name);
   if (previous && !confirm(`“${name}” 작업 공간을 현재 배치로 덮어쓸까요?`)) return;
   const workspace = workspaceSchema.parse({
     id: previous?.id ?? crypto.randomUUID(), name, tabs: tabs.map(workspaceProfile), active,
     secondary: secondary < 0 ? null : secondary,
-    secondaryFirst: secondary >= 0 && Boolean(tabs[secondary].pane.compareDocumentPosition(tabs[active].pane) & Node.DOCUMENT_POSITION_FOLLOWING)
+    secondaryFirst: secondary >= 0 && panes.indexOf(secondary) < panes.indexOf(active),
+    ...(panes.length > 1 ? { panes } : {})
   });
   workspaces = await api.saveWorkspace(workspace);
   renderWorkspaces(); set('workspaces-list', workspace.id); renderWorkspaces();
@@ -980,17 +1018,12 @@ async function restoreWorkspace(workspace: Workspace): Promise<void> {
     }
     const ids = restored.filter((id): id is string => Boolean(id && views.has(id)));
     if (ids.length) {
+      const legacy = workspace.secondary === null ? [workspace.active] : workspace.secondaryFirst
+        ? [workspace.secondary, workspace.active] : [workspace.active, workspace.secondary];
+      const panes = (workspace.panes ?? legacy).map(index => restored[index]).filter((id): id is string => Boolean(id && views.has(id)));
       const main = restored[workspace.active];
-      activeId = main && views.has(main) ? main : ids[0];
-      const secondary = workspace.secondary === null ? undefined : restored[workspace.secondary];
-      secondaryId = secondary && secondary !== activeId && views.has(secondary) ? secondary : undefined;
-      if (secondaryId) {
-        const primaryPane = views.get(activeId)!.pane;
-        const secondaryPane = views.get(secondaryId)!.pane;
-        const first = workspace.secondaryFirst ? secondaryPane : primaryPane;
-        const last = workspace.secondaryFirst ? primaryPane : secondaryPane;
-        if (first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_PRECEDING) element('workspace').insertBefore(first, last);
-      }
+      activeId = main && views.has(main) ? main : panes[0] ?? ids[0];
+      splitPaneIds = panes.length > 1 ? panes : [];
       homeSelected = false;
       reorderViews([...ids, ...[...views.keys()].filter(id => !ids.includes(id))]);
     }
@@ -1027,7 +1060,21 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
   filesId = view.id; sidebarMode('files'); element('files-session').textContent = `${view.profile.username}@${view.profile.host}`; await loadFiles('.');
 }
 function local(showIpv4 = false): Promise<string> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
-function split(): void { if (views.size < 2) return; homeSelected = false; secondaryId = secondaryId ? undefined : [...views.keys()].find(id => id !== activeId); renderWorkspace(); }
+function selectPane(id: string): void {
+  const slot = splitPaneIds.findIndex(paneId => paneId === activeId);
+  if (slot >= 0 && !splitPaneIds.includes(id)) splitPaneIds[slot] = id;
+  activeId = id;
+  homeSelected = false;
+  renderWorkspace();
+}
+function split(count: number): void {
+  if (!activeId || count > views.size) return;
+  const order = [...new Set([...(splitPaneIds.length ? splitPaneIds : [activeId]), ...views.keys()])];
+  const others = order.filter(id => id !== activeId).slice(0, count - 1);
+  splitPaneIds = count > 1 ? order.filter(id => id === activeId || others.includes(id)) : [];
+  homeSelected = false;
+  renderWorkspace();
+}
 function aiTarget({ target: label, tabId }: AiRequest, requireTarget = false): View {
   if (tabId) {
     const view = views.get(tabId);
@@ -1042,7 +1089,7 @@ function aiTarget({ target: label, tabId }: AiRequest, requireTarget = false): V
   throw new Error('대상 탭 ID 또는 정확한 이름을 지정하세요.');
 }
 function activateAiTab(view: View): void {
-  activeId = view.id; homeSelected = false; renderWorkspace(); view.term.focus();
+  selectPane(view.id); view.term.focus();
 }
 function aiProfile(name: string): Profile {
   const matches = profiles.filter(profile => profile.name === name);
@@ -1117,7 +1164,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     }
     case 'show_sftp': await showFiles(aiTarget(request)); break;
     case 'show_settings': openTerminalSettings(); break;
-    case 'toggle_split': split(); break;
+    case 'toggle_split': split(splitPaneIds.length ? 1 : 2); break;
     case 'show_palette': openCommandPalette(); break;
     case 'show_home_settings': element('home-tab').click(); showHomeAppearance(); break;
     case 'toggle_sidebar': toggleSessions(); break;
@@ -1349,7 +1396,24 @@ element('ssh-auth').addEventListener('change', authFields);
 element('choose-key').addEventListener('click', () => { void run(async () => { const key = await api.chooseKey(); if (key) set('ssh-key', key); }); });
 element('connection-form').addEventListener('submit', event => { event.preventDefault(); void submit(true); });
 element('save-only').addEventListener('click', () => { void submit(false); });
-element('split').addEventListener('click', split);
+const splitButton = element<HTMLButtonElement>('split');
+const splitMenu = element('split-menu');
+splitMenu.addEventListener('toggle', () => splitButton.setAttribute('aria-expanded', String(splitMenu.matches(':popover-open'))));
+splitButton.addEventListener('click', () => {
+  for (const option of splitMenu.querySelectorAll<HTMLButtonElement>('button')) {
+    const count = Number(option.dataset.panes);
+    option.disabled = count > views.size;
+    option.setAttribute('aria-pressed', String(count === (splitPaneIds.length || 1)));
+  }
+  splitMenu.showPopover();
+  const rect = splitButton.getBoundingClientRect();
+  splitMenu.style.left = Math.max(0, Math.min(rect.left, innerWidth - splitMenu.offsetWidth)) + 'px';
+  splitMenu.style.top = rect.bottom + 'px';
+  splitMenu.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
+});
+for (const option of splitMenu.querySelectorAll<HTMLButtonElement>('button')) {
+  option.addEventListener('click', () => { splitMenu.hidePopover(); split(Number(option.dataset.panes)); });
+}
 element('files-close').addEventListener('click', () => { sidebarMode('sessions'); sidebarExpanded(false); filesId = undefined; });
 element('files-form').addEventListener('submit', event => { event.preventDefault(); void run(() => loadFiles(value('remote-path'))); });
 element('files-refresh').addEventListener('click', () => { void run(() => loadFiles(value('remote-path'))); });
