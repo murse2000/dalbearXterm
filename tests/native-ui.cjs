@@ -122,6 +122,16 @@ async function freePort() {
           await page.locator('#workspace-save').click();
           await page.locator('#workspaces-list option').filter({ hasText: '재실행 배치 검증' }).waitFor({ state: 'attached' });
           await page.locator('#workspaces-close').click();
+          await page.locator('#ai-toggle').click();
+          await page.locator('#ai-startup-open').click();
+          await page.locator('#ai-startup-dialog').waitFor({ state: 'visible' });
+          assert.equal(await page.locator('#ai-startup-enable').isChecked(), false);
+          await page.locator('#ai-startup-enable').check();
+          await page.locator('#ai-startup-sends').check();
+          await page.locator('#ai-startup-output').check();
+          await page.locator('#ai-startup-save').click();
+          await page.locator('#ai-startup-dialog').waitFor({ state: 'hidden' });
+          assert.equal(await page.locator('#ai-power').textContent(), 'MCP 켜기');
           report.legacySplitOrder = await page.evaluate(async () => {
             const saved = (await window.terminal.workspaces()).find(workspace => workspace.name === '재실행 배치 검증');
             const { panes, ...legacy } = saved;
@@ -157,6 +167,15 @@ async function freePort() {
               .map(pane => tabs.indexOf(pane.dataset.sessionId));
           });
           assert.deepEqual(legacyOrder, report.legacySplitOrder);
+          await page.locator('#ai-toggle').click();
+          await page.locator('#ai-approve-all[aria-pressed="true"]').waitFor();
+          await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
+          await page.locator('#ai-startup-open').click();
+          await page.locator('#ai-startup-dialog').waitFor({ state: 'visible' });
+          assert.equal(await page.locator('#ai-startup-enable').isChecked(), true);
+          await page.locator('#ai-startup-enable').uncheck();
+          await page.locator('#ai-startup-save').click();
+          await page.locator('#ai-startup-dialog').waitFor({ state: 'hidden' });
         }
         for (let click = 0; click < 3; click++) {
           const start = performance.now(); await page.locator('#new-ssh').click(); await page.waitForFunction(() => document.querySelector('#connection-dialog').open);

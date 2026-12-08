@@ -10,7 +10,10 @@ export interface AiRequest {
 }
 
 export interface AiStatus { enabled: boolean; command: string; approveAllSends: boolean; shareAllOutput: boolean }
+export interface AiStartup { enabled: boolean; approveAllSends: boolean; shareAllOutput: boolean }
 export interface AiApi {
+  startup(): Promise<AiStartup>;
+  saveStartup(settings: AiStartup): Promise<AiStartup>;
   status(): Promise<AiStatus>;
   enable(enabled: boolean): Promise<AiStatus>;
   approveSends(enabled: boolean): Promise<AiStatus>;
@@ -20,17 +23,17 @@ export interface AiApi {
   renameTab(id: string, title: string): Promise<AiStatus>;
   forgetTab(id: string): Promise<AiStatus>;
   claim(id: string, immediate: boolean): Promise<boolean>;
-  resolve(id: string, accepted: boolean, message: string, output?: string): Promise<AiStatus>;
+  resolve(id: string, accepted: boolean, message: string, output?: string, exitCode?: number, truncated?: boolean): Promise<AiStatus>;
   onRequest(listener: (request: AiRequest | { id: string }) => void): void;
 }
 
-export type AiResult = string | { message: string; output: string };
+export type AiResult = string | { message: string; output: string; exitCode?: number; truncated?: boolean };
 
 export const aiLabels: Record<string, string> = {
   home: '홈 열기', switch_tab: '탭 이동', search: '터미널 검색', set_theme: '테마 변경',
   open_session: '저장된 세션 열기', new_ssh: 'SSH 연결 설정 열기', new_serial: '시리얼 연결 설정 열기',
   new_local: '로컬 터미널 열기', disconnect: '연결 종료', send_text: '터미널에 송신',
-  send_batch: '명령 묶음 전송',
+  send_batch: '명령 묶음 전송', run_command: 'PowerShell 명령 실행', set_split_layout: '화면 분할 배치 지정',
   show_local_ipv4: '로컬 IPv4 확인',
   connect_saved: '저장된 세션에 연결',
   show_sftp: 'SFTP 파일 목록 열기', show_settings: '터미널 설정 열기', toggle_split: '화면 분할 전환',
@@ -42,7 +45,7 @@ export const aiLabels: Record<string, string> = {
 };
 
 export function isAiSend(action: string): boolean {
-  return ['send_text', 'send_batch', 'send_key', 'send_hex'].includes(action);
+  return ['send_text', 'send_batch', 'send_key', 'send_hex', 'run_command'].includes(action);
 }
 
 export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onStatus: (status: AiStatus) => void): void {
@@ -105,6 +108,36 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   toggle.hidden = false;
   toggle.onclick = () => open(Boolean(panel.hidden));
   find('ai-close').onclick = () => open(false);
+  const startupDialog = find<HTMLDialogElement>('ai-startup-dialog');
+  const startupEnable = find<HTMLInputElement>('ai-startup-enable');
+  const startupSends = find<HTMLInputElement>('ai-startup-sends');
+  const startupOutput = find<HTMLInputElement>('ai-startup-output');
+  const startupSave = find<HTMLButtonElement>('ai-startup-save');
+  const startupError = find('ai-startup-error');
+  startupEnable.onchange = () => { startupSends.disabled = startupOutput.disabled = !startupEnable.checked; };
+  find('ai-startup-open').onclick = () => { void run(async () => {
+    const startup = await api.startup();
+    startupEnable.checked = startup.enabled;
+    startupSends.checked = startup.approveAllSends;
+    startupOutput.checked = startup.shareAllOutput;
+    startupSends.disabled = startupOutput.disabled = !startup.enabled;
+    startupError.hidden = true;
+    startupDialog.showModal();
+  }); };
+  find('ai-startup-cancel').onclick = () => startupDialog.close();
+  find<HTMLFormElement>('ai-startup-form').onsubmit = async event => {
+    event.preventDefault();
+    startupSave.disabled = true;
+    startupError.hidden = true;
+    try {
+      await api.saveStartup({ enabled: startupEnable.checked, approveAllSends: startupSends.checked, shareAllOutput: startupOutput.checked });
+      startupDialog.close();
+      status.textContent = '다음 앱 실행부터 시작 설정을 적용합니다.';
+    } catch (error) {
+      startupError.textContent = (error as Error).message;
+      startupError.hidden = false;
+    } finally { startupSave.disabled = false; }
+  };
   historyClear.onclick = clearHistory;
   power.onclick = () => { void run(() => changeMode(() => api.enable(!enabled))); };
   approveAll.onclick = () => { void run(() => changeMode(() => api.approveSends(!approveAllSends))); };
@@ -157,8 +190,14 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
           throw new Error(message);
         }
         try {
+          if (request.action === 'run_command') {
+            heading.textContent = 'PowerShell 실행 중';
+            card.querySelector('.ai-approval-reason')?.remove();
+            card.querySelector('.ai-actions')?.remove();
+            if (!cards.has(request.id)) { requests.append(card); cards.set(request.id, card); }
+          }
           const result = await prepared.execute();
-          const { message, output } = typeof result === 'string' ? { message: result, output: undefined } : result;
+          const { message, output, exitCode, truncated } = typeof result === 'string' ? { message: result, output: undefined } : result;
           if ((send || request.immediate) && enabled && request.action !== 'list_tabs') {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove(); completed.querySelector('.ai-approval-reason')?.remove();
@@ -167,7 +206,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
             historyClear.hidden = false;
             if (history.children.length > 6) history.lastElementChild?.remove();
           }
-          await api.resolve(request.id, true, message, output);
+          await api.resolve(request.id, true, message, output, exitCode, truncated);
         }
         catch (error) { await api.resolve(request.id, false, (error as Error).message); throw error; }
       } finally { remove(request.id); }
@@ -175,7 +214,8 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     if (request.immediate) { void run(() => respond(true)); return; }
     const reason = document.createElement('small');
     reason.className = 'ai-approval-reason';
-    reason.textContent = send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
+    reason.textContent = request.action === 'run_command' ? '전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.'
+      : send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
       : request.action === 'read_output' ? '출력 공유 승인 대기 · 기존 출력에 접근합니다.'
       : '앱 조작 승인 대기 · 이 조작에는 개별 승인이 필요합니다.';
     heading.after(reason);
@@ -184,5 +224,16 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     accept.onclick = () => { void run(() => respond(true)); };
     reject.onclick = () => { void run(() => respond(false)); };
   });
-  void run(async () => update(await api.status()));
+  void run(async () => {
+    power.disabled = approveAll.disabled = watchAll.disabled = true;
+    try {
+      update(await api.status());
+      const startup = await api.startup();
+      if (startup.enabled) {
+        update(await api.enable(true));
+        if (startup.approveAllSends) update(await api.approveSends(true));
+        if (startup.shareAllOutput) update(await api.watchAll(true));
+      }
+    } finally { power.disabled = approveAll.disabled = watchAll.disabled = false; }
+  });
 }

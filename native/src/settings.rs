@@ -28,7 +28,9 @@ impl Store {
         );
         let defaults = json!({
             "theme": "light", "home": {"background": null, "logoDataUrl": null},
-            "commands": [], "highlights": [], "workspaces": [], "display": {
+            "commands": [], "highlights": [], "workspaces": [],
+            "ai-startup": {"enabled": false, "approveAllSends": false, "shareAllOutput": false},
+            "display": {
                 "fontFamily": "Cascadia Mono, Consolas, \"Malgun Gothic\", monospace", "fontSize": 13,
                 "lineHeight": 1.15, "cursorStyle": "block", "cursorBlink": true, "scrollback": 5000
             }
@@ -49,7 +51,7 @@ impl Store {
                 *item = clean(field, item.clone())?;
             }
         }
-        for field in ["theme", "home", "display"] {
+        for field in ["theme", "home", "display", "ai-startup"] {
             data[field] = clean(field, data[field].clone())?;
         }
         Ok(Self { file, data })
@@ -221,6 +223,12 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
             choice(&v["mode"], &["text", "hex"])?;
             choice(&v["eol"], &["none", "cr", "lf", "crlf"])?;
             &["id", "name", "body", "mode", "eol"]
+        }
+        "ai-startup" => {
+            for key in ["enabled", "approveAllSends", "shareAllOutput"] {
+                flag(&v, key)?;
+            }
+            &["enabled", "approveAllSends", "shareAllOutput"]
         }
         "workspaces" => {
             name_and_id(&mut v)?;

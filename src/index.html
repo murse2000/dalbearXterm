@@ -60,7 +60,7 @@
       <section id="workspace" class="workspace" hidden></section>
       </div><aside id="ai-panel" class="ai-panel" aria-label="AI 작업 영역" hidden>
         <header><strong>AI 작업 영역</strong><button id="ai-close" class="icon-button" type="button" aria-label="AI 작업 영역 닫기">×</button></header>
-        <div class="ai-actions ai-controls"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button><button id="ai-approve-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 텍스트·키·HEX 전송을 승인합니다." hidden>모든 전송 승인</button></div>
+        <div class="ai-actions ai-controls"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button><button id="ai-startup-open" type="button">시작 설정…</button><button id="ai-approve-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 텍스트·키·HEX 전송을 승인합니다." hidden>모든 전송 승인</button></div>
         <p id="ai-status" role="status">MCP 꺼짐</p>
         <p id="ai-pinned-tab" role="status" hidden></p>
         <section id="ai-sharing" hidden>
@@ -84,6 +84,16 @@
     <button type="button" data-panes="4">4분할</button>
   </div>
   <button id="ai-tab-menu" type="button" popover></button>
+  <dialog id="ai-startup-dialog" aria-labelledby="ai-startup-title">
+    <form id="ai-startup-form">
+      <div class="dialog-heading"><h2 id="ai-startup-title">앱 시작 시 MCP 설정</h2></div>
+      <label class="check"><input id="ai-startup-enable" type="checkbox">MCP 켜기</label>
+      <label class="check"><input id="ai-startup-sends" type="checkbox">모든 전송 승인</label>
+      <label class="check"><input id="ai-startup-output" type="checkbox">모든 탭의 새 출력 공유</label>
+      <p id="ai-startup-error" role="alert" class="form-error" hidden></p>
+      <div class="dialog-footer"><button id="ai-startup-cancel" type="button">취소</button><button id="ai-startup-save" class="primary" type="submit">저장</button></div>
+    </form>
+  </dialog>
   <dialog id="new-session-dialog" aria-labelledby="new-session-title">
     <form method="dialog">
       <div class="dialog-heading"><h2 id="new-session-title">새 연결</h2><button type="submit" class="icon-button" aria-label="닫기">×</button></div>

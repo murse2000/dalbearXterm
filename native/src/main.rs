@@ -115,8 +115,8 @@ impl App {
         };
         match action {
             "profiles" | "workspaces" | "theme" | "commands" | "display" | "highlights"
-            | "home-appearance" => Ok(self.store.lock().unwrap().get(field)),
-            "theme-set" | "display-set" | "home-appearance-set" => {
+            | "home-appearance" | "ai-startup" => Ok(self.store.lock().unwrap().get(field)),
+            "theme-set" | "display-set" | "home-appearance-set" | "ai-startup-set" => {
                 let result = self.store.lock().unwrap().set(field, body)?;
                 if action == "theme-set" {
                     emit(json!({"kind":"theme","theme":result}));

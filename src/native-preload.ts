@@ -1,5 +1,5 @@
 import type { Api, AppEvent, MenuAction, SavedCommand, Theme } from './model';
-import type { AiRequest, AiStatus } from './ai-panel';
+import type { AiRequest, AiStatus, AiStartup } from './ai-panel';
 
 const bridge = (window as unknown as { chrome: { webview: { postMessage(message: unknown): void; addEventListener(name: string, listener: (event: MessageEvent) => void): void } } }).chrome.webview;
 let sequence = 0;
@@ -38,6 +38,8 @@ const api: Api = {
   clipboardWrite: text => invoke('clipboard-write', text, true),
   ai: Object.freeze({
     status: () => invoke<AiStatus>('mcp-status'),
+    startup: () => invoke<AiStartup>('ai-startup'),
+    saveStartup: (settings: AiStartup) => invoke<AiStartup>('ai-startup-set', settings),
     enable: (enabled: boolean) => invoke<AiStatus>(enabled ? 'mcp-enable' : 'mcp-disable'),
     approveSends: (enabled: boolean) => invoke<AiStatus>('mcp-approve-sends', { enabled }),
     share: (output: { title: string; text: string } | null) => invoke<AiStatus>(output ? 'mcp-share' : 'mcp-clear', output),
@@ -46,7 +48,7 @@ const api: Api = {
     renameTab: (id: string, title: string) => invoke<AiStatus>('mcp-tab-rename', { id, title }),
     forgetTab: (id: string) => invoke<AiStatus>('mcp-tab-close', { id }),
     claim: (id: string, immediate: boolean) => invoke<boolean>('mcp-claim', { id, immediate }),
-    resolve: (id: string, accepted: boolean, message: string, output?: string) => invoke<AiStatus>('mcp-resolve', { id, accepted, message, output }),
+    resolve: (id: string, accepted: boolean, message: string, output?: string, exitCode?: number, truncated?: boolean) => invoke<AiStatus>('mcp-resolve', { id, accepted, message, output, exitCode, truncated }),
     onRequest: (listener: (request: AiRequest | { id: string }) => void) => { aiRequests.add(listener); }
   }),
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),

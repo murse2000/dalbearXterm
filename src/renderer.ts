@@ -26,6 +26,7 @@ let ports: PortInfo[] = [];
 let activeId: string | undefined;
 let splitPaneIds: string[] = [];
 let draggedPaneId: string | undefined;
+const runningAiCommands = new Map<string, (reason: Error) => void>();
 let filesId: string | undefined;
 let homeSelected = true;
 let toastTimer: ReturnType<typeof setTimeout>;
@@ -909,6 +910,7 @@ async function closeView(id: string): Promise<void> {
   await api.disconnect(id);
   views.delete(id); view.filter.dispose();
   await api.ai?.forgetTab(id);
+  runningAiCommands.get(id)?.(new Error('PowerShell 탭을 닫았습니다.'));
   view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove();
   if (filesId === id) { filesId = undefined; sidebarMode('sessions'); }
   const index = splitPaneIds.indexOf(id);
@@ -1107,6 +1109,55 @@ function terminalKey(view: View, key: string): Uint8Array {
   if (!sequence) throw new Error('지원하지 않는 터미널 키입니다.');
   return new TextEncoder().encode(sequence);
 }
+function runPowerShell(view: View, request: AiRequest): Promise<AiResult> {
+  const marker = 'DALBEAR_' + request.id.replaceAll('-', '');
+  const begin = marker + ':start';
+  const finish = marker + ':exit:';
+  const source = btoa(String.fromCharCode(...new TextEncoder().encode(request.value)));
+  const command = `& { [Console]::WriteLine(); $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${source}')); [Console]::WriteLine('[AI] ' + $source); [Console]::WriteLine('${begin}'); $global:LASTEXITCODE = 0; $ErrorActionPreference = 'Stop'; $code = 1; try { & ([scriptblock]::Create($source)); $ok = $?; if ($LASTEXITCODE) { $code = $LASTEXITCODE } elseif ($ok) { $code = 0 } } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue } finally { [Console]::WriteLine(); [Console]::WriteLine('${finish}' + $code) } }`;
+  return new Promise((resolve, reject) => {
+    let start: ReturnType<typeof view.term.registerMarker> | undefined;
+    let started = false;
+    const stop = (reason?: Error) => {
+      clearTimeout(timer);
+      listener.dispose();
+      start?.dispose();
+      runningAiCommands.delete(view.id);
+      if (reason) reject(reason);
+    };
+    const listener = view.term.onLineFeed(() => {
+      const buffer = view.term.buffer.active;
+      const last = buffer.baseY + buffer.cursorY - 1;
+      let first = last;
+      let line = buffer.getLine(last)?.translateToString(true) ?? '';
+      while (first > 0 && buffer.getLine(first)?.isWrapped && line.length < 100) {
+        line = (buffer.getLine(--first)?.translateToString(false) ?? '') + line;
+      }
+      if (line === begin) {
+        started = true;
+        start = view.term.registerMarker();
+      } else if (started && line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length))) {
+        const exitCode = Number(line.slice(finish.length));
+        let output = '';
+        let truncated = !start || start.isDisposed;
+        for (let row = first - 1; row >= Math.max(0, start?.line ?? 0); row--) {
+          const text = buffer.getLine(row)?.translateToString(true) ?? '';
+          output = text + (buffer.getLine(row + 1)?.isWrapped ? '' : '\n') + output;
+          if (output.length > 12000) { output = output.slice(-12000); truncated = true; break; }
+        }
+        stop();
+        resolve({ message: `PowerShell 실행 완료 · 종료 코드 ${exitCode}`, exitCode, output: output.trimEnd(), truncated });
+      }
+    });
+    const timer = window.setTimeout(() => {
+      reject(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
+    }, Math.max(0, request.expires - Date.now() - 500));
+    runningAiCommands.set(view.id, stop);
+    activateAiTab(view);
+    void api.write(view.id, encodeSend(command, 'text', 'cr')).catch(stop);
+  });
+}
+
 async function executeAiAction(request: AiRequest, terminal?: View, savedProfile?: Profile): Promise<AiResult> {
   const { action, value } = request;
   switch (action) {
@@ -1150,12 +1201,17 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       await reconnect(view); break;
     }
     case 'clear_terminal': clearTerminal(terminal!); break;
+    case 'run_command':
     case 'send_text':
     case 'send_batch':
     case 'send_hex':
     case 'send_key': {
       const view = terminal!;
       if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('승인 대기 중에 대상 연결이 종료되었습니다.');
+      if (runningAiCommands.has(view.id) && !(action === 'send_key' && value === 'ctrl+c')) {
+        throw new Error('이 탭에서 PowerShell 명령을 실행 중입니다.');
+      }
+      if (action === 'run_command') return runPowerShell(view, request);
       const bytes = action === 'send_key' ? terminalKey(view, value) : encodeSend(value, action === 'send_hex' ? 'hex' : 'text', request.eol);
       if (!bytes.length) throw new Error('전송할 바이트가 없습니다.');
       await api.write(view.id, bytes);
@@ -1165,6 +1221,16 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'show_sftp': await showFiles(aiTarget(request)); break;
     case 'show_settings': openTerminalSettings(); break;
     case 'toggle_split': split(splitPaneIds.length ? 1 : 2); break;
+    case 'set_split_layout': {
+      const ids: unknown = JSON.parse(value);
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 4 || new Set(ids).size !== ids.length ||
+        !ids.every(id => typeof id === 'string' && views.has(id))) {
+        throw new Error('서로 다른 열린 탭 ID를 1~4개 지정하세요.');
+      }
+      splitPaneIds = ids.length > 1 ? ids : [];
+      activateAiTab(views.get(ids[0])!);
+      break;
+    }
     case 'show_palette': openCommandPalette(); break;
     case 'show_home_settings': element('home-tab').click(); showHomeAppearance(); break;
     case 'toggle_sidebar': toggleSessions(); break;
@@ -1208,6 +1274,9 @@ if (api.ai) mountAiPanel(api.ai, () => {
   }
   const needsTarget = request.tabId || sendRequest || ['reconnect', 'clear_terminal', 'read_output'].includes(request.action);
   const terminal = pinned ?? (needsTarget ? aiTarget(request, true) : undefined);
+  if (request.action === 'run_command' && terminal?.profile.kind !== 'local') {
+    throw new Error('현재 명령 실행은 로컬 PowerShell 탭만 지원합니다.');
+  }
   const targetLabel = terminal && (pinned || request.tabId) ? `${terminal.label} · ${terminal.id.slice(0, 8)}` : undefined;
   const savedProfile = ['open_session', 'connect_saved'].includes(request.action) ? aiProfile(request.value) : undefined;
   const profile = terminal?.profile ?? savedProfile;
@@ -1270,6 +1339,7 @@ function onEvent(event: AppEvent): void {
     scheduleHex(view);
     scheduleHighlights(view);
   } else if (event.type === 'state') {
+    if (event.state !== 'connected') runningAiCommands.get(view.id)?.(new Error(event.message));
     view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? '연결 종료' : '다시 연결'; view.logButton.disabled = !view.log && event.state !== 'connected';
     if (view.profile.kind === 'serial' && event.port) {
       const detail = view.pane.querySelector<HTMLElement>('.details')!;
