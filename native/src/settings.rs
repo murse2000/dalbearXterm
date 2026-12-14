@@ -29,7 +29,7 @@ impl Store {
         let defaults = json!({
             "theme": "light", "home": {"background": null, "logoDataUrl": null},
             "commands": [], "highlights": [], "workspaces": [],
-            "ai-startup": {"enabled": false, "approveAllSends": false, "shareAllOutput": false},
+            "ai-startup": {"enabled": false, "approveAllSends": false, "approveAllActions": false, "shareAllOutput": false},
             "display": {
                 "fontFamily": "Cascadia Mono, Consolas, \"Malgun Gothic\", monospace", "fontSize": 13,
                 "lineHeight": 1.15, "cursorStyle": "block", "cursorBlink": true, "scrollback": 5000
@@ -225,10 +225,13 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
             &["id", "name", "body", "mode", "eol"]
         }
         "ai-startup" => {
-            for key in ["enabled", "approveAllSends", "shareAllOutput"] {
+            // 이전 버전의 시작 설정에는 앱 조작 승인 항목이 없다.
+            v.as_object_mut().context("시작 설정 형식 오류")?
+                .entry("approveAllActions").or_insert(json!(false));
+            for key in ["enabled", "approveAllSends", "approveAllActions", "shareAllOutput"] {
                 flag(&v, key)?;
             }
-            &["enabled", "approveAllSends", "shareAllOutput"]
+            &["enabled", "approveAllSends", "approveAllActions", "shareAllOutput"]
         }
         "workspaces" => {
             name_and_id(&mut v)?;

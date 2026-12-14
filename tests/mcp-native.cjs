@@ -15,6 +15,7 @@ async function checkMcp(page, appExe, settings, screenshots) {
   };
   const card = page.locator('#ai-requests .ai-request');
   const approveAll = page.locator('#ai-approve-all');
+  const approveActions = page.locator('#ai-approve-actions');
   const watchAll = page.locator('#ai-watch-all');
   const clearHistory = page.locator('#ai-history-clear');
   await client.connect(transport);
@@ -27,8 +28,9 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
     const before = await page.locator('#theme-select').inputValue();
+    assert.equal(await approveActions.getAttribute('aria-pressed'), 'false');
     const denied = request('set_theme', { value: before === 'light' ? 'dark' : 'light' });
-    await card.getByText('앱 조작 승인 대기 · 이 조작에는 개별 승인이 필요합니다.').waitFor();
+    await card.getByText('앱 조작 승인 대기 · 요청 시 개별 승인 모드였습니다.').waitFor();
     await card.getByRole('button', { name: '거절' }).click();
     assert.equal((await result(denied)).accepted, false);
     assert.equal(await page.locator('#theme-select').inputValue(), before);
@@ -40,10 +42,26 @@ async function checkMcp(page, appExe, settings, screenshots) {
     await page.waitForFunction(theme => document.documentElement.dataset.theme === theme, before);
 
     const label = '네이티브 SSH 검증';
+    const waiting = request('new_serial', { value: 'COM13' });
+    await card.getByText('시리얼 연결 설정 열기').waitFor();
+    await approveActions.click();
+    await page.locator('#ai-approve-actions[aria-pressed="true"]').waitFor();
+    assert.equal(await page.evaluate(id => window.terminal.ai.claim(id, true), await card.getAttribute('data-request-id')), false);
+    await card.getByRole('button', { name: '거절' }).click();
+    assert.equal((await result(waiting)).accepted, false);
+    assert.equal((await result(call('request_app_action', { action: 'new_serial', value: 'COM13' }, 5000))).accepted, true);
+    await page.locator('#connection-dialog[open] #serial-fields').waitFor();
+    await page.locator('#dialog-close').click();
+    assert.equal(await card.count(), 0);
+    assert.match(await page.locator('#ai-history').innerText(), /앱 조작 전체 승인 · 시리얼 연결 설정 열기/);
+    assert.equal(await approveAll.getAttribute('aria-pressed'), 'false');
+    assert.deepEqual((await result(call('read_live_output'))).tabs, []);
     const rejectedSend = request('send_text', { target: label, value: 'DALBEAR_MCP_DENIED', eol: 'cr' });
     await card.getByRole('button', { name: '거절' }).click();
     assert.equal((await result(rejectedSend)).accepted, false);
     assert.ok(!(await page.evaluate(() => window.__received)).includes('DALBEAR_MCP_DENIED'));
+    await approveActions.click();
+    await page.locator('#ai-approve-actions[aria-pressed="false"]').waitFor();
     const sent = request('send_text', { target: label, value: 'DALBEAR_MCP_SEND_OK', eol: 'cr' });
     const sendId = await card.getAttribute('data-request-id');
     assert.equal(await page.evaluate(id => window.terminal.ai.claim(id, true), sendId), false);
@@ -88,6 +106,8 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal(await card.count(), 0);
     assert.equal(await page.getByText('전체 승인 · 전송 완료', { exact: true }).count(), 3);
 
+    await approveActions.click();
+    await page.locator('#ai-approve-actions[aria-pressed="true"]').waitFor();
     const pendingRead = request('read_output', { target: label });
     await card.getByRole('button', { name: '승인하고 공유' }).waitFor();
     await clearHistory.click();
@@ -97,6 +117,8 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.match(await page.locator('.session-pane:not([hidden]) .xterm-rows').innerText(), /DALBEAR_HEX/);
     await card.getByRole('button', { name: '거절' }).click();
     assert.equal((await result(pendingRead)).accepted, false);
+    await approveActions.click();
+    await page.locator('#ai-approve-actions[aria-pressed="false"]').waitFor();
     await approveAll.click();
     await page.locator('#ai-approve-all[aria-pressed="false"]').waitFor();
 
@@ -295,11 +317,14 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.deepEqual((await result(call('read_live_output'))).tabs, [sharedTab]);
     await watchAll.click();
     await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
+    await approveActions.click();
+    await page.locator('#ai-approve-actions[aria-pressed="true"]').waitFor();
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });
     assert.equal((await request('show_local_ipv4')).isError, true);
     await page.locator('#ai-power').click();
     await page.locator('#ai-approve-all[aria-pressed="false"]').waitFor();
     assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
+    assert.equal(await approveActions.getAttribute('aria-pressed'), 'false');
     assert.deepEqual((await result(call('read_live_output'))).tabs, []);
     assert.equal(await clearHistory.isVisible(), false);
     await page.locator('#ai-power').click(); await page.locator('#ai-sharing').waitFor({ state: 'hidden' });

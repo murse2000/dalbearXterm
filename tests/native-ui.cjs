@@ -31,7 +31,7 @@ async function freePort() {
     });
   } });
   const knownHosts = Object.fromEntries([fixture, load].map(server => [JSON.stringify(['127.0.0.1', server.port]), server.fingerprint]));
-  await fs.writeFile(path.join(settings, 'settings.json'), JSON.stringify({ version: 1, profiles: [], knownHosts }));
+  await fs.writeFile(path.join(settings, 'settings.json'), JSON.stringify({ version: 1, profiles: [], knownHosts, 'ai-startup': { enabled: false, approveAllSends: false, shareAllOutput: false } }));
   const report = { startupMs: [], shutdownMs: [], uiClickMs: [], output: {}, checks: [] };
   try {
     for (let index = 0; index < 3; index++) {
@@ -126,7 +126,11 @@ async function freePort() {
           await page.locator('#ai-startup-open').click();
           await page.locator('#ai-startup-dialog').waitFor({ state: 'visible' });
           assert.equal(await page.locator('#ai-startup-enable').isChecked(), false);
+          assert.equal(await page.locator('#ai-startup-actions').count(), 1);
+          assert.equal(await page.locator('#ai-startup-actions').isChecked(), false);
+          assert.equal(await page.locator('#ai-startup-actions').isDisabled(), true);
           await page.locator('#ai-startup-enable').check();
+          await page.locator('#ai-startup-actions').check();
           await page.locator('#ai-startup-sends').check();
           await page.locator('#ai-startup-output').check();
           await page.locator('#ai-startup-save').click();
@@ -169,11 +173,14 @@ async function freePort() {
           assert.deepEqual(legacyOrder, report.legacySplitOrder);
           await page.locator('#ai-toggle').click();
           await page.locator('#ai-approve-all[aria-pressed="true"]').waitFor();
+          await page.locator('#ai-approve-actions[aria-pressed="true"]').waitFor();
           await page.locator('#ai-watch-all[aria-pressed="true"]').waitFor();
           await page.locator('#ai-startup-open').click();
           await page.locator('#ai-startup-dialog').waitFor({ state: 'visible' });
           assert.equal(await page.locator('#ai-startup-enable').isChecked(), true);
+          assert.equal(await page.locator('#ai-startup-actions').isChecked(), true);
           await page.locator('#ai-startup-enable').uncheck();
+          assert.equal(await page.locator('#ai-startup-actions').isDisabled(), true);
           await page.locator('#ai-startup-save').click();
           await page.locator('#ai-startup-dialog').waitFor({ state: 'hidden' });
         }
@@ -323,6 +330,7 @@ async function freePort() {
         report.checks.push('MCP 고유 ID로 이름이 같은 로컬 탭 전환 및 정확한 대상에 전송');
         report.checks.push('MCP 명령 묶음 순서·한 번 승인·승인 대기 중 새 출력 조회');
         report.checks.push('MCP 현재·새 탭 출력 자동 공유와 개별 선택 복원');
+        report.checks.push('앱 조작 전체 승인·전송 및 출력 공유 분리·시작 설정 복원');
         report.checks.push('+ 버튼에서 시리얼·SSH·로컬 PowerShell 선택 및 취소');
         if (process.env.DALBEAR_TEST_CLIPBOARD === '1') report.checks.push('드래그 복사·Windows 클립보드·우클릭/단축키 붙여넣기·여러 줄 취소');
         await fs.writeFile(path.join(root, 'performance.json'), JSON.stringify(report, null, 2));

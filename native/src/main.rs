@@ -142,7 +142,7 @@ impl App {
             }
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
             "mcp-status" | "mcp-enable" | "mcp-disable" | "mcp-share" | "mcp-clear"
-            | "mcp-claim" | "mcp-resolve" | "mcp-approve-sends" | "mcp-watch-all"
+            | "mcp-claim" | "mcp-resolve" | "mcp-approve-sends" | "mcp-approve-actions" | "mcp-watch-all"
             | "mcp-tab-rename" | "mcp-tab-close" => self.mcp.invoke(action, &body),
             "mcp-watch" => {
                 if body["enabled"] == true {

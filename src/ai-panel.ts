@@ -6,16 +6,18 @@ export interface AiRequest {
   value: string;
   eol: 'cr' | 'lf' | 'crlf' | 'none';
   immediate: boolean;
+  approvedAction: boolean;
   expires: number;
 }
 
-export interface AiStatus { enabled: boolean; command: string; approveAllSends: boolean; shareAllOutput: boolean }
-export interface AiStartup { enabled: boolean; approveAllSends: boolean; shareAllOutput: boolean }
+export interface AiStartup { enabled: boolean; approveAllSends: boolean; approveAllActions: boolean; shareAllOutput: boolean }
+export interface AiStatus extends AiStartup { command: string }
 export interface AiApi {
   startup(): Promise<AiStartup>;
   saveStartup(settings: AiStartup): Promise<AiStartup>;
   status(): Promise<AiStatus>;
-  enable(enabled: boolean): Promise<AiStatus>;
+  enable(enabled: boolean, startup?: AiStartup): Promise<AiStatus>;
+  approveActions(enabled: boolean): Promise<AiStatus>;
   approveSends(enabled: boolean): Promise<AiStatus>;
   share(output: { title: string; text: string } | null): Promise<AiStatus>;
   watch(id: string, enabled: boolean): Promise<AiStatus>;
@@ -54,6 +56,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   const toggle = find<HTMLButtonElement>('ai-toggle');
   const power = find<HTMLButtonElement>('ai-power');
   const approveAll = find<HTMLButtonElement>('ai-approve-all');
+  const approveActions = find<HTMLButtonElement>('ai-approve-actions');
   const watchAll = find<HTMLButtonElement>('ai-watch-all');
   const status = find('ai-status');
   const shared = find('ai-shared');
@@ -67,6 +70,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   const cards = new Map<string, HTMLElement>();
   let enabled = false;
   let approveAllSends = false;
+  let approveAllActions = false;
   let shareAllOutput = false;
   let command = '';
   function open(show: boolean) {
@@ -76,13 +80,15 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   function update(answer: AiStatus) {
     enabled = answer.enabled;
     approveAllSends = answer.approveAllSends;
+    approveAllActions = answer.approveAllActions;
     shareAllOutput = answer.shareAllOutput;
     command = answer.command;
     power.textContent = enabled ? 'MCP 끄기' : 'MCP 켜기';
-    approveAll.hidden = !enabled;
+    approveAll.hidden = approveActions.hidden = !enabled;
+    approveActions.setAttribute('aria-pressed', String(approveAllActions));
     approveAll.setAttribute('aria-pressed', String(approveAllSends));
     watchAll.setAttribute('aria-pressed', String(shareAllOutput));
-    status.textContent = enabled ? (approveAllSends ? 'MCP 연결 허용 중 · 모든 전송 승인됨' : 'MCP 연결 허용 중 · 전송 시 개별 승인') : 'MCP 꺼짐';
+    status.textContent = enabled ? `MCP 연결 허용 중 · 전송 ${approveAllSends ? '전체' : '개별'} 승인 · 앱 조작 ${approveAllActions ? '전체' : '개별'} 승인` : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
     onStatus(answer);
@@ -99,11 +105,11 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     historyClear.hidden = true;
   }
   async function changeMode(action: () => Promise<AiStatus>) {
-    power.disabled = approveAll.disabled = watchAll.disabled = true;
+    power.disabled = approveAll.disabled = approveActions.disabled = watchAll.disabled = true;
     try {
       update(await action());
       if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; clearHistory(); for (const id of cards.keys()) remove(id); }
-    } finally { power.disabled = approveAll.disabled = watchAll.disabled = false; }
+    } finally { power.disabled = approveAll.disabled = approveActions.disabled = watchAll.disabled = false; }
   }
   toggle.hidden = false;
   toggle.onclick = () => open(Boolean(panel.hidden));
@@ -111,16 +117,18 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   const startupDialog = find<HTMLDialogElement>('ai-startup-dialog');
   const startupEnable = find<HTMLInputElement>('ai-startup-enable');
   const startupSends = find<HTMLInputElement>('ai-startup-sends');
+  const startupActions = find<HTMLInputElement>('ai-startup-actions');
   const startupOutput = find<HTMLInputElement>('ai-startup-output');
   const startupSave = find<HTMLButtonElement>('ai-startup-save');
   const startupError = find('ai-startup-error');
-  startupEnable.onchange = () => { startupSends.disabled = startupOutput.disabled = !startupEnable.checked; };
+  startupEnable.onchange = () => { startupSends.disabled = startupActions.disabled = startupOutput.disabled = !startupEnable.checked; };
   find('ai-startup-open').onclick = () => { void run(async () => {
     const startup = await api.startup();
     startupEnable.checked = startup.enabled;
     startupSends.checked = startup.approveAllSends;
+    startupActions.checked = startup.approveAllActions;
     startupOutput.checked = startup.shareAllOutput;
-    startupSends.disabled = startupOutput.disabled = !startup.enabled;
+    startupSends.disabled = startupActions.disabled = startupOutput.disabled = !startup.enabled;
     startupError.hidden = true;
     startupDialog.showModal();
   }); };
@@ -130,7 +138,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     startupSave.disabled = true;
     startupError.hidden = true;
     try {
-      await api.saveStartup({ enabled: startupEnable.checked, approveAllSends: startupSends.checked, shareAllOutput: startupOutput.checked });
+      await api.saveStartup({ enabled: startupEnable.checked, approveAllSends: startupSends.checked, approveAllActions: startupActions.checked, shareAllOutput: startupOutput.checked });
       startupDialog.close();
       status.textContent = '다음 앱 실행부터 시작 설정을 적용합니다.';
     } catch (error) {
@@ -140,6 +148,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   };
   historyClear.onclick = clearHistory;
   power.onclick = () => { void run(() => changeMode(() => api.enable(!enabled))); };
+  approveActions.onclick = () => { void run(() => changeMode(() => api.approveActions(!approveAllActions))); };
   approveAll.onclick = () => { void run(() => changeMode(() => api.approveSends(!approveAllSends))); };
   watchAll.onclick = () => { void run(() => changeMode(() => api.watchAll(!shareAllOutput))); };
   config.onclick = () => { void run(async () => {
@@ -185,7 +194,8 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
       try {
         if (!approved) { await api.resolve(request.id, false, '사용자가 요청을 거절했습니다.'); return; }
         if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) {
-          const message = send && request.immediate ? '요청이 만료되었거나 전체 전송 승인이 해제되었습니다.' : '요청이 만료되었습니다.';
+          const message = request.approvedAction ? '요청이 만료되었거나 앱 조작 전체 승인이 해제되었습니다.'
+            : send && request.immediate ? '요청이 만료되었거나 전체 전송 승인이 해제되었습니다.' : '요청이 만료되었습니다.';
           await api.resolve(request.id, false, message);
           throw new Error(message);
         }
@@ -201,7 +211,8 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
           if ((send || request.immediate) && enabled && request.action !== 'list_tabs') {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove(); completed.querySelector('.ai-approval-reason')?.remove();
-            completed.querySelector('strong')!.textContent = request.immediate ? (send ? `전체 승인 · ${message}` : `즉시 실행 · ${heading.textContent}`) : message;
+            const prefix = request.approvedAction ? '앱 조작 전체 승인' : '즉시 실행';
+            completed.querySelector('strong')!.textContent = request.immediate ? (send ? `전체 승인 · ${message}` : `${prefix} · ${heading.textContent}`) : message;
             history.prepend(completed);
             historyClear.hidden = false;
             if (history.children.length > 6) history.lastElementChild?.remove();
@@ -217,23 +228,15 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     reason.textContent = request.action === 'run_command' ? '전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.'
       : send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
       : request.action === 'read_output' ? '출력 공유 승인 대기 · 기존 출력에 접근합니다.'
-      : '앱 조작 승인 대기 · 이 조작에는 개별 승인이 필요합니다.';
+      : '앱 조작 승인 대기 · 요청 시 개별 승인 모드였습니다.';
     heading.after(reason);
     actions.append(reject, accept); card.append(actions); requests.append(card); cards.set(request.id, card);
     toggle.textContent = `AI (${cards.size})`;
     accept.onclick = () => { void run(() => respond(true)); };
     reject.onclick = () => { void run(() => respond(false)); };
   });
-  void run(async () => {
-    power.disabled = approveAll.disabled = watchAll.disabled = true;
-    try {
-      update(await api.status());
-      const startup = await api.startup();
-      if (startup.enabled) {
-        update(await api.enable(true));
-        if (startup.approveAllSends) update(await api.approveSends(true));
-        if (startup.shareAllOutput) update(await api.watchAll(true));
-      }
-    } finally { power.disabled = approveAll.disabled = watchAll.disabled = false; }
-  });
+  void run(() => changeMode(async () => {
+    const startup = await api.startup();
+    return startup.enabled ? api.enable(true, startup) : api.status();
+  }));
 }

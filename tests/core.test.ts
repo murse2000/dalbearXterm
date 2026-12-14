@@ -30,7 +30,7 @@ test('세션 저장은 자격 증명을 제거하고 재시작 후 복원한다'
   await Promise.all([store.save(profile), store.trust('127.0.0.1', 22, 'SHA256:test')]);
   const saved = await readFile(path.join(dir, 'settings.json'), 'utf8'); assert.ok(!saved.includes('never-store-this')); assert.ok(!saved.includes('nor-this'));
   const restored = new Store(dir); await restored.load(); assert.equal(restored.profiles().length, 1); assert.equal(restored.hostKey('127.0.0.1', 22), 'SHA256:test');
-  const startup = { enabled: true, approveAllSends: false, shareAllOutput: true };
+  const startup = { enabled: true, approveAllSends: false, approveAllActions: true, shareAllOutput: true };
   const full = { ...JSON.parse(saved), 'ai-startup': startup, profiles: Array.from({ length: 1000 }, () => ({ ...restored.profiles()[0], id: randomUUID() })) };
   await writeFile(path.join(dir, 'settings.json'), JSON.stringify(full));
   await restored.load();
