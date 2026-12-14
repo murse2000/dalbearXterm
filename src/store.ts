@@ -3,7 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { commandSchema, displaySchema, highlightSchema, homeAppearanceSchema, profileSchema, themeSchema, workspaceSchema, DEFAULT_DISPLAY, type Display, type Highlight, type HomeAppearance, type Profile, type SavedCommand, type Theme, type Workspace } from './model';
 
-const fileSchema = z.object({ version: z.literal(1), profiles: z.array(profileSchema).max(1000), knownHosts: z.record(z.string(), z.string()), theme: themeSchema.default('light'), home: homeAppearanceSchema.default({ background: null, logoDataUrl: null }), commands: z.array(commandSchema).max(500).default([]), display: displaySchema.default(DEFAULT_DISPLAY), highlights: z.array(highlightSchema).max(100).default([]), workspaces: z.array(workspaceSchema).max(50).default([]) });
+const fileSchema = z.object({ version: z.literal(1), 'ai-startup': z.object({ enabled: z.boolean(), approveAllSends: z.boolean(), shareAllOutput: z.boolean() }).optional(), profiles: z.array(profileSchema).max(1000), knownHosts: z.record(z.string(), z.string()), theme: themeSchema.default('light'), home: homeAppearanceSchema.default({ background: null, logoDataUrl: null }), commands: z.array(commandSchema).max(500).default([]), display: displaySchema.default(DEFAULT_DISPLAY), highlights: z.array(highlightSchema).max(100).default([]), workspaces: z.array(workspaceSchema).max(50).default([]) });
 type Settings = z.infer<typeof fileSchema>;
 export class Store {
   private settings: Settings = { version: 1, profiles: [], knownHosts: {}, theme: 'light', home: { background: null, logoDataUrl: null }, commands: [], display: { ...DEFAULT_DISPLAY }, highlights: [], workspaces: [] };
@@ -44,6 +44,7 @@ export class Store {
     const operation = this.queue.then(async () => {
       const next = structuredClone(this.settings);
       change(next);
+      fileSchema.parse(next);
       await mkdir(this.directory, { recursive: true });
       const file = path.join(this.directory, 'settings.json');
       await writeFile(`${file}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });

@@ -91,6 +91,22 @@ async function layoutMetrics(page) {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => !document.getElementById('command-palette-dialog').open);
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_PALETTE_OK'));
+    // 취소 버튼의 Enter와 홈에서의 Enter는 연결된 탭에 명령을 보내지 않는다.
+    await page.evaluate(() => { window.__received = ''; });
+    await page.keyboard.press('Control+Shift+P');
+    await page.locator('#command-palette-cancel').press('Enter');
+    await page.waitForSelector('#command-palette-dialog[open]', { state: 'hidden' });
+    await page.locator('#home-tab').click();
+    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.getElementById('command-palette-dialog').open || !document.getElementById('toast').hidden);
+    assert.equal(await page.locator('#command-palette-dialog[open]').count(), 1);
+    assert.equal(await page.evaluate(() => window.__received.includes('DALBEAR_PALETTE_OK')), false);
+    await page.locator('#command-palette-cancel').click();
+    await page.locator('.tab').click();
+    await page.keyboard.press('Control+Shift+P');
+    await visibleRows().first().dblclick();
+    await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_PALETTE_OK'));
     // 라이브러리에서 편집과 삭제
     await page.keyboard.press('Control+Shift+P');
     await page.waitForSelector('#command-palette-dialog[open]');

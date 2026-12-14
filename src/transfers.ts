@@ -22,7 +22,7 @@ export class Transfers extends EventEmitter {
     for (const entry of entries) entry.controller.abort();
     await Promise.all(entries.map(entry => entry.settled));
   }
-  async transfer(id: string, sftp: SFTPWrapper, direction: 'upload' | 'download', local: string, remote: string, overwrite: boolean): Promise<string> {
+  async transfer(id: string, sftp: SFTPWrapper, direction: 'upload' | 'download', local: string, remote: string, overwrite: boolean): Promise<string | null> {
     const transferId = randomUUID();
     const controller = new AbortController();
     let settle!: () => void;
@@ -60,6 +60,8 @@ export class Transfers extends EventEmitter {
         else await unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; });
       } catch { cleanupError = ` 미완료 파일을 직접 확인하세요: ${temporary}`; }
       publish(controller.signal.aborted ? 'cancelled' : 'error', `${controller.signal.aborted ? '전송 취소' : (error as Error).message}${cleanupError}`);
+      if (controller.signal.aborted) return null;
+      throw error;
     } finally { this.running.delete(transferId); settle(); }
     return transferId;
   }

@@ -224,6 +224,20 @@ async function checkMcp(page, appExe, settings, screenshots) {
     assert.equal((await result(wait)).matched, true);
     await page.locator('.session-pane:not([hidden]) .xterm-rows').getByText('DALBEAR_RUN_VISIBLE', { exact: true }).waitFor();
     assert.equal((await result(call('wait_for_output', { tabId: secondLocal.tabId, text: 'DALBEAR_ABSENT', timeoutMs: 50 }))).matched, false);
+    // 완료 표시가 도착하기 전 대기 기한이 지나도 다음 요청을 영구 차단하지 않는다.
+    await page.evaluate(() => {
+      const schedule = window.setTimeout;
+      window.setTimeout = (fn, ms, ...args) => {
+        if (ms > 80000 && ms < 90000) {
+          window.setTimeout = schedule;
+          return schedule(fn, 10, ...args);
+        }
+        return schedule(fn, ms, ...args);
+      };
+    });
+    const expired = await result(call('run_command', { tabId: secondLocal.tabId, command: 'Start-Sleep -Milliseconds 800' }, 10_000));
+    assert.equal(expired.accepted, false);
+    assert.match(expired.message, /제한 시간/);
     assert.equal((await result(call('run_command', { tabId: secondLocal.tabId, command: "Write-Output ('정상')" }, 20_000))).exitCode, 0);
     assert.equal((await result(call('run_command', { tabId: secondLocal.tabId, command: "Write-Error 'DALBEAR_PS_ERROR'" }, 20_000))).exitCode, 1);
     await approveAll.click();
@@ -265,7 +279,17 @@ async function checkMcp(page, appExe, settings, screenshots) {
     const afterClose = await result(request('send_text', { tabId: firstLocal.tabId, value: 'DALBEAR_AFTER_CLOSE' }));
     assert.equal(afterClose.accepted, false);
     assert.match(afterClose.message, /다시 지정/);
+    const pendingClose = request('close_tab', { target: firstLocal.name });
+    await card.getByRole('button', { name: '승인' }).waitFor();
     await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
+    await duplicateTabs.waitFor({ state: 'detached' });
+    await page.locator('#new-local').click();
+    await duplicateTabs.waitFor();
+    await card.getByRole('button', { name: '승인' }).click();
+    assert.equal((await result(pendingClose)).accepted, false);
+    assert.equal(await duplicateTabs.count(), 1);
+    await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
+    await duplicateTabs.waitFor({ state: 'detached' });
     await watchAll.click();
     await page.locator('#ai-watch-all[aria-pressed="false"]').waitFor();
     assert.deepEqual((await result(call('read_live_output'))).tabs, [sharedTab]);

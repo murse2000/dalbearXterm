@@ -167,6 +167,28 @@ fn live_output_preserves_text_across_chunks_and_advances_cursor() {
     );
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn wait_pages_output_without_skipping_the_first_bytes() {
+    let bridge = Bridge::new(PathBuf::new());
+    bridge.state.lock().unwrap().endpoint = Some(Endpoint {
+        token: "test".into(),
+        stop: CancellationToken::new(),
+        approve_all_sends: false,
+        share_all_output: true,
+    });
+    let id = uuid::Uuid::new_v4().to_string();
+    bridge.register_tab(&id, "테스트");
+    bridge.capture(&id, &vec![b'a'; 20_000]);
+    let mut args = json!({"tabId":id,"cursor":0});
+    let first = bridge.wait_for_output(&args, "test").await.unwrap();
+    assert_eq!(first["nextCursor"], 16_384);
+    assert_eq!(first["truncated"], false);
+    args["cursor"] = first["nextCursor"].clone();
+    let rest = bridge.wait_for_output(&args, "test").await.unwrap();
+    assert_eq!(rest["text"].as_str().unwrap().len(), 20_000 - 16_384);
+}
+
 struct Endpoint {
     token: String,
     stop: CancellationToken,
@@ -507,7 +529,9 @@ impl Bridge {
         };
         let deadline = tokio::time::Instant::now() + Duration::from_millis(wait_ms);
         loop {
-            let mut read = self.read_live(&read_args, token, 64 * 1024)?;
+            // 문자열 검색이 없으면 읽은 페이지까지만 커서를 진행한다.
+            let limit = if needle.is_some() { 64 * 1024 } else { 16 * 1024 };
+            let mut read = self.read_live(&read_args, token, limit)?;
             let text = read["text"].as_str().unwrap_or_default();
             let end = match needle {
                 Some(needle) => text.find(needle).map(|start| start + needle.len()),

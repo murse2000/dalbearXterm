@@ -95,16 +95,23 @@ pub async fn run(app: &App, session: &Session, remote: &str, upload: bool) -> Re
     } else {
         meter.download(&sftp, &local, &remote, overwrite).await
     };
-    match result {
-        Ok(()) => meter.event("completed", "전송 완료"),
-        Err(error) if meter.cancel.is_cancelled() => {
-            meter.event("cancelled", &format!("전송 취소: {error}"))
+    let outcome = match result {
+        Ok(()) => {
+            meter.event("completed", "전송 완료");
+            Ok(if upload { json!(remote) } else { json!(local) })
         }
-        Err(error) => meter.event("error", &error.to_string()),
-    }
+        Err(error) if meter.cancel.is_cancelled() => {
+            meter.event("cancelled", &format!("전송 취소: {error}"));
+            Ok(Value::Null)
+        }
+        Err(error) => {
+            meter.event("error", &error.to_string());
+            Err(error)
+        }
+    };
     app.transfers.lock().unwrap().remove(&id);
     done.cancel();
-    Ok(if upload { json!(remote) } else { json!(local) })
+    outcome
 }
 
 struct Meter<'a> {

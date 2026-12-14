@@ -26,18 +26,38 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.screenshot({ path: path.join(root, '01-workspace.png') });
     assert.equal(await page.evaluate(() => typeof require), 'undefined');
     assert.equal(await page.evaluate(() => typeof process), 'undefined');
+    // 실장비를 열지 않고 같은 포트를 다른 USB 장치가 점유하는 상황을 만든다.
+    const setDevice = async serialNumber => {
+      await application.evaluate(({ ipcMain }, serialNumber) => {
+        ipcMain.removeHandler('ports');
+        ipcMain.handle('ports', () => ({ ok: true, value: [{ path: 'COM3', manufacturer: serialNumber, usbDevice: { vid: 1, pid: 2, serialNumber } }] }));
+      }, serialNumber);
+      await page.locator('#refresh-ports').click();
+      await page.waitForFunction(name => document.getElementById('ports').textContent.includes(name), serialNumber);
+    };
+    await setDevice('DEVICE_A');
     await page.locator('#new-serial').click();
     await page.locator('#session-name').fill('시리얼 저장 테스트');
-    if (await page.locator('#serial-port option[value="COM3"]').count()) await page.locator('#serial-port').selectOption('COM3');
+    await page.locator('#serial-port').selectOption('COM3');
+    await page.locator('#serial-auto-reconnect').check();
     await page.screenshot({ path: path.join(root, '02-serial-settings.png') });
     await page.locator('#save-only').click();
     await page.waitForSelector('#connection-dialog:not([open])', { state: 'attached' });
     assert.ok((await page.evaluate(() => window.terminal.profiles())).some(profile => profile.name === '시리얼 저장 테스트'));
+    await setDevice('DEVICE_B');
+    await page.locator('#home-sessions button').filter({ hasText: '시리얼 저장 테스트' }).click();
+    assert.equal(await page.locator('#serial-port').inputValue(), '');
+    assert.equal(await page.locator('#serial-port').evaluate(select => select.checkValidity()), false);
+    await page.locator('#dialog-close').click();
     await application.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });
     await page.evaluate(() => { window.__received = ''; window.terminal.onEvent(event => { if (event.type === 'data') window.__received += new TextDecoder().decode(event.bytes); }); });
     await page.locator('#new-ssh').click();
     await page.locator('#session-name').fill('로컬 SSH 검증');
-    await page.locator('#ssh-host').fill('127.0.0.1'); await page.locator('#ssh-port').fill(String(fixture.port)); await page.locator('#ssh-user').fill('tester'); await page.locator('#ssh-auth').selectOption('password'); await page.locator('#ssh-password').fill('test-fixture-password');
+    await page.locator('#ssh-host').fill('127.0.0.1'); await page.locator('#ssh-port').fill(String(fixture.port)); await page.locator('#ssh-user').fill('tester'); await page.locator('#ssh-auth').selectOption('password');
+    await page.locator('#save-only').click();
+    await page.locator('#home-sessions button').filter({ hasText: '로컬 SSH 검증' }).click({ timeout: 3000 });
+    assert.equal(await page.locator('#ssh-password').evaluate(input => input.required), true);
+    await page.locator('#ssh-password').fill('test-fixture-password');
     await page.locator('#connect-button').click();
     await page.waitForFunction(() => document.querySelector('.session-message')?.textContent === '연결됨');
     await page.locator('.session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
@@ -45,6 +65,15 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_UI_SSH_OK'));
     await page.locator('.session-toolbar').getByRole('button', { name: 'SFTP', exact: true }).click(); await page.waitForSelector('.file-name');
     assert.ok((await page.locator('#file-list').innerText()).includes('remote.txt'));
+    await page.locator('#remote-path').fill('/missing');
+    await page.locator('#files-refresh').click();
+    await page.waitForFunction(() => !document.getElementById('toast').hidden);
+    assert.equal(await page.locator('#file-list .file-name').count(), 0);
+    assert.equal(await page.locator('#files-upload').isDisabled(), true);
+    await page.locator('#remote-path').fill('/');
+    await page.locator('#files-refresh').click();
+    await page.waitForSelector('.file-name');
+    assert.equal(await page.locator('#files-upload').isDisabled(), false);
     await page.locator('#files-close').click();
     await page.locator('#home-tab').click(); await page.waitForSelector('#empty:not([hidden])');
     assert.ok((await page.locator('#home-sessions').innerText()).includes('로컬 SSH 검증'));
@@ -68,6 +97,13 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_UI_LOG_OK')));
     await page.screenshot({ path: path.join(root, '03-connected-split.png') });
     const settings = await fs.readFile(path.join(run, 'settings/settings.json'), 'utf8'); assert.ok(!settings.includes('test-fixture-password'));
+    const ssh = page.locator('.session-pane').filter({ hasText: 'tester@127.0.0.1' });
+    await ssh.getByRole('button', { name: '연결 종료', exact: true }).click();
+    await ssh.getByRole('button', { name: '다시 연결', exact: true }).waitFor();
+    await ssh.locator('.sendbar input').fill('UNSENT');
+    await ssh.locator('.sendbar button').click();
+    await page.waitForFunction(() => document.getElementById('toast').textContent.includes('먼저 세션'));
+    assert.equal(await ssh.locator('.sendbar input').inputValue(), 'UNSENT');
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, checks: ['화면 로드', '렌더러 격리', '세션 저장', 'SSH 연결·송신', 'SFTP 목록', '로그 저장', '로컬 PowerShell', '분할 화면', '자격 증명 미저장'], screenshots: root }, null, 2));
   } catch (error) {

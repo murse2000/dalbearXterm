@@ -104,14 +104,12 @@ app.whenReady().then(async () => {
       const answer = await dialog.showMessageBox(window, { type: 'warning', message: '같은 이름의 원격 파일을 교체할까요?', detail: remote, buttons: ['취소', '교체'], defaultId: 0, cancelId: 0 });
       if (answer.response !== 1) return null;
     }
-    await transfers.transfer(body.id, sftp, 'upload', local, remote, present);
-    return remote;
+    return await transfers.transfer(body.id, sftp, 'upload', local, remote, present) ? remote : null;
   });
   handle('download', remoteBody, async body => {
     const choice = await dialog.showSaveDialog(window, { title: '다운로드 위치 선택', defaultPath: path.posix.basename(body.path) });
     if (choice.canceled || !choice.filePath) return null;
-    await transfers.transfer(body.id, await connections.sftp(body.id), 'download', choice.filePath, body.path, await exists(choice.filePath));
-    return choice.filePath;
+    return await transfers.transfer(body.id, await connections.sftp(body.id), 'download', choice.filePath, body.path, await exists(choice.filePath)) ? choice.filePath : null;
   });
   handle('transfer-cancel', z.object({ transferId: idSchema }), body => transfers.cancel(body.transferId));
   handle('choose-key', z.undefined(), async () => {

@@ -59,7 +59,7 @@ impl App {
             .context("연결된 세션이 아닙니다.")
     }
 
-    async fn close_session(&self, session: Arc<Session>) {
+    async fn close_session(&self, session: Arc<Session>) -> Result<()> {
         let transfers: Vec<_> = self
             .transfers
             .lock()
@@ -76,35 +76,28 @@ impl App {
         }
         session.stop.cancel();
         session.done.cancelled().await;
+        if let Some(error) = session.log_error.get() {
+            bail!("{error}");
+        }
+        Ok(())
     }
 
-    async fn shutdown(&self) {
+    async fn shutdown(self: &Arc<Self>) -> Result<()> {
         self.closing.store(true, Relaxed);
         self.dialogs.lock().unwrap().clear();
         self.mcp.disable();
         let sessions: Vec<_> = self.sessions.lock().unwrap().values().cloned().collect();
         let mut tasks = tokio::task::JoinSet::new();
         for session in sessions {
-            let transfers: Vec<_> = self
-                .transfers
-                .lock()
-                .unwrap()
-                .values()
-                .filter(|item| item.session == session.id)
-                .map(|item| {
-                    item.cancel.cancel();
-                    item.done.clone()
-                })
-                .collect();
-            tasks.spawn(async move {
-                for transfer in transfers {
-                    transfer.cancelled().await;
-                }
-                session.stop.cancel();
-                session.done.cancelled().await;
-            });
+            let app = self.clone();
+            tasks.spawn(async move { app.close_session(session).await });
         }
-        while tasks.join_next().await.is_some() {}
+        // 한 세션의 로그 저장이 실패해도 나머지 세션의 정리를 기다린다.
+        let mut outcome = Ok(());
+        while let Some(task) = tasks.join_next().await {
+            outcome = outcome.and(task.map_err(anyhow::Error::from).and_then(|result| result));
+        }
+        outcome
     }
 
     async fn invoke(self: &Arc<Self>, action: &str, body: Value) -> Result<Value> {
@@ -229,7 +222,7 @@ impl App {
                 }
                 if action == "disconnect" {
                     if let Ok(entry) = self.entry(id) {
-                        self.close_session(entry).await;
+                        self.close_session(entry).await?;
                     }
                     return Ok(Value::Null);
                 }
@@ -368,6 +361,32 @@ fn reply(id: Option<i64>, result: Result<Value>) {
     }
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn shutdown_reports_log_failure_after_all_sessions_stop() {
+    let dir = tempfile::tempdir().unwrap();
+    let bridge = mcp::Bridge::new(dir.path().to_owned());
+    let (failed, _) = Session::new("failed".into(), bridge.clone());
+    let (other, _) = Session::new("other".into(), bridge.clone());
+    let app = Arc::new(App {
+        store: Mutex::new(Store::load(dir.path().to_owned()).unwrap()),
+        sessions: Mutex::new(HashMap::from([
+            (failed.id.clone(), failed.clone()),
+            (other.id.clone(), other.clone()),
+        ])),
+        transfers: Mutex::new(HashMap::new()),
+        dialogs: Mutex::new(HashMap::new()),
+        sequence: AtomicU64::new(1),
+        closing: AtomicBool::new(false),
+        mcp: bridge,
+    });
+    failed.log_error.set("로그 저장 실패".into()).unwrap();
+    failed.done.cancel();
+    other.done.cancel();
+    assert_eq!(app.shutdown().await.unwrap_err().to_string(), "로그 저장 실패");
+    assert!(failed.stop.is_cancelled() && other.stop.is_cancelled());
+}
+
 async fn run(directory: PathBuf) -> Result<()> {
     let store = Store::load(directory.clone()).context(
         "설정 파일을 읽지 못했습니다. 원본을 보존한 상태로 파일 형식과 권한을 확인하세요.",
@@ -419,8 +438,7 @@ async fn run(directory: PathBuf) -> Result<()> {
             });
         }
     }
-    app.shutdown().await;
-    reply(shutdown, Ok(Value::Null));
+    reply(shutdown, app.shutdown().await.map(|_| Value::Null));
     if shutdown.is_some() {
         // 호스트가 종료 응답을 처리하고 파이프를 닫을 때까지 기다린다.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), async {

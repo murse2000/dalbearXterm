@@ -98,8 +98,13 @@ function renderCommandPaletteList(): void {
     const row = document.createElement('button'); row.type = 'button'; row.className = `command-palette-row${index === commandPaletteSelection ? ' selected' : ''}`; row.setAttribute('role', 'option');
     const title = document.createElement('strong'); title.textContent = command.name;
     const body = document.createElement('small'); body.textContent = command.mode === 'hex' ? `${command.body} · HEX` : `${command.body}${command.eol !== 'none' ? ` · ${command.eol.toUpperCase()}` : ''}`;
+    row.dataset.commandId = command.id;
     row.append(title, body);
-    row.addEventListener('click', () => { commandPaletteSelection = index; renderCommandPaletteList(); });
+    row.addEventListener('click', () => {
+      commandPaletteSelection = index;
+      list.querySelector('.selected')?.classList.remove('selected');
+      row.classList.add('selected');
+    });
     row.addEventListener('dblclick', () => { void run(() => executeCommand(command.id)); });
     list.append(row);
   });
@@ -113,7 +118,7 @@ function openCommandPalette(): void {
   input('command-palette-filter').focus();
 }
 async function executeCommand(commandId: string): Promise<void> {
-  const target = activeId ? views.get(activeId) : undefined;
+  const target = !homeSelected && activeId ? views.get(activeId) : undefined;
   if (!target || target.state !== 'connected') { toast('먼저 세션을 연결하세요.'); return; }
   const saved = commands.find(item => item.id === commandId);
   await api.runCommand(commandId, target.id);
@@ -197,7 +202,8 @@ function previewDisplay(): void {
   element('terminal-settings-error').textContent = '';
   displayDraft = next;
   updateDisplayPreview();
-  applyDisplay(next);
+  // 스크롤백 축소로 잘린 출력은 취소해도 복구할 수 없으므로 저장 후 적용한다.
+  applyDisplay({ ...next, scrollback: displayBeforeEdit.scrollback });
 }
 function resetHighlightEditor(): void {
   highlightEditingId = undefined;
@@ -340,7 +346,10 @@ function renderProfiles(): void {
   if (!profiles.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = '저장된 세션이 없습니다. 새 연결을 만들고 세션을 저장하세요.'; home.append(text); }
 }
 async function refreshPorts(): Promise<void> {
-  ports = await api.ports();
+  const refreshed = await api.ports();
+  const selected = value('serial-port');
+  const device = input('serial-auto-reconnect').checked ? ports.find(port => port.path === selected)?.usbDevice : undefined;
+  ports = refreshed;
   const list = element('ports'); list.replaceChildren();
   if (!ports.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = '사용 가능한 포트가 없습니다.'; list.append(text); }
   for (const port of ports) {
@@ -350,14 +359,19 @@ async function refreshPorts(): Promise<void> {
     const open = () => { showDialog('serial'); set('serial-port', port.path); set('session-name', `${port.path} 콘솔`); };
     item.addEventListener('click', open); item.addEventListener('keydown', event => { if (event.key === 'Enter') open(); }); list.append(item);
   }
-  populatePorts();
+  populatePorts(selected, device);
 }
-function populatePorts(selected = value('serial-port')): void {
+function populatePorts(selected = '', device?: PortInfo['usbDevice']): void {
+  if (device) {
+    const matches = ports.filter(port => port.usbDevice?.vid === device.vid
+      && port.usbDevice.pid === device.pid && port.usbDevice.serialNumber === device.serialNumber);
+    selected = matches.length === 1 ? matches[0].path : '';
+  }
   const select = element<HTMLSelectElement>('serial-port'); select.replaceChildren();
   for (const port of ports) select.add(new Option(`${port.path}${port.manufacturer ? ` · ${port.manufacturer}` : ''}`, port.path));
   if (selected && !ports.some(port => port.path === selected)) select.add(new Option(`${selected} (현재 감지되지 않음)`, selected));
   if (!select.options.length) select.add(new Option('포트를 연결하고 새로고침하세요', ''));
-  if (selected) select.value = selected;
+  select.value = selected;
 }
 function showDialog(kind: Profile['kind'], profile?: Profile): void {
   element<HTMLFormElement>('connection-form').reset();
@@ -370,17 +384,11 @@ function showDialog(kind: Profile['kind'], profile?: Profile): void {
   element<HTMLSelectElement>('serial-port').required = kind === 'serial'; input('baud-rate').required = kind === 'serial';
   for (const name of ['ssh-host', 'ssh-user']) input(name).required = kind === 'ssh';
   if (kind === 'serial') {
-    populatePorts(profile?.kind === 'serial' ? profile.path : ports[0]?.path);
     if (profile?.kind === 'serial') {
+      populatePorts(profile.path, profile.usbDevice);
       set('baud-rate', profile.baudRate); set('data-bits', profile.dataBits); set('stop-bits', profile.stopBits); set('parity', profile.parity); set('flow-control', profile.flowControl); set('eol', profile.eol); input('local-echo').checked = profile.localEcho;
       input('serial-auto-reconnect').checked = Boolean(profile.usbDevice);
-      const device = profile.usbDevice;
-      if (device) {
-        const matches = ports.filter(port => port.usbDevice?.vid === device.vid
-          && port.usbDevice.pid === device.pid && port.usbDevice.serialNumber === device.serialNumber);
-        if (matches.length === 1) set('serial-port', matches[0].path);
-      }
-    }
+    } else populatePorts(ports[0]?.path);
   }
   if (profile?.kind === 'ssh') { set('ssh-host', profile.host); set('ssh-port', profile.port); set('ssh-user', profile.username); set('ssh-auth', profile.auth); set('ssh-key', profile.privateKeyPath); }
   if (profile?.kind === 'local') set('local-startup-script', profile.startupScript ?? '');
@@ -401,7 +409,12 @@ function readProfile(): Profile {
 async function submit(connectNow: boolean): Promise<void> {
   let restore: typeof workspaceConnection;
   try {
-    if (!element<HTMLFormElement>('connection-form').reportValidity()) return;
+    const password = input('ssh-password');
+    const required = password.required;
+    if (!connectNow) password.required = false;
+    const valid = element<HTMLFormElement>('connection-form').reportValidity();
+    password.required = required;
+    if (!valid) return;
     const profile = readProfile();
     const credentials: Credentials = { password: value('ssh-password') || undefined, passphrase: value('ssh-passphrase') || undefined };
     if (!connectNow || input('save-session').checked) { profiles = await api.saveProfile(profile); renderProfiles(); }
@@ -464,7 +477,9 @@ function lineCells(line: IBufferLine): { text: string; columns: number[]; widths
     const width = cell.getWidth();
     if (width === 0) continue;
     const chars = cell.getChars() || ' ';
-    for (const char of chars) { text += char; columns.push(x); widths.push(width); }
+    text += chars;
+    // 검색 결과와 동일한 UTF-16 단위로 셀 위치를 기록한다.
+    for (let i = 0; i < chars.length; i++) { columns.push(x); widths.push(width); }
   }
   let end = text.length;
   while (end > 0 && text[end - 1] === ' ') end--;
@@ -735,7 +750,7 @@ function renderTab(view: View, home: boolean): HTMLElement {
   return tab;
 }
 async function send(view: View, bytes: Uint8Array): Promise<void> {
-  if (view.state !== 'connected') { toast('먼저 세션을 연결하세요.'); return; }
+  if (view.state !== 'connected') throw new Error('먼저 세션을 연결하세요.');
   // 큰 붙여넣기도 IPC 메시지 한도를 넘지 않도록 순서대로 보낸다.
   for (let offset = 0; offset < bytes.length; offset += 32768) await api.write(view.id, bytes.slice(offset, offset + 32768));
 }
@@ -1122,7 +1137,7 @@ function runPowerShell(view: View, request: AiRequest): Promise<AiResult> {
       clearTimeout(timer);
       listener.dispose();
       start?.dispose();
-      runningAiCommands.delete(view.id);
+      if (runningAiCommands.get(view.id) === stop) runningAiCommands.delete(view.id);
       if (reason) reject(reason);
     };
     const listener = view.term.onLineFeed(() => {
@@ -1150,7 +1165,7 @@ function runPowerShell(view: View, request: AiRequest): Promise<AiResult> {
       }
     });
     const timer = window.setTimeout(() => {
-      reject(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
+      stop(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
     }, Math.max(0, request.expires - Date.now() - 500));
     runningAiCommands.set(view.id, stop);
     activateAiTab(view);
@@ -1166,7 +1181,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       output: JSON.stringify([...views.values()].map(view => ({ tabId: view.id, name: view.label, kind: view.profile.kind, state: view.state, active: !homeSelected && view.id === activeId, aiPinned: view.id === aiPinnedTab?.id })))
     };
     case 'home': element('home-tab').click(); break;
-    case 'switch_tab': activateAiTab(aiTarget(request, true)); break;
+    case 'switch_tab': activateAiTab(terminal!); break;
     case 'search': {
       const view = aiTarget(request); activateAiTab(view);
       view.searchOptions.regex = false;
@@ -1194,7 +1209,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'new_serial': showDialog('serial'); break;
     case 'new_local': await local(); break;
     case 'show_local_ipv4': await local(true); return '로컬 PowerShell에 IPv4 조회를 시작했습니다.';
-    case 'disconnect': await api.disconnect(aiTarget(request, true).id); break;
+    case 'disconnect': await api.disconnect(terminal!.id); break;
     case 'reconnect': {
       const view = terminal!;
       if (connectionOpen(view)) throw new Error('이미 연결 중인 탭입니다.');
@@ -1218,7 +1233,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       activateAiTab(view);
       return action === 'send_batch' ? '명령 묶음 전송 완료' : '전송 완료';
     }
-    case 'show_sftp': await showFiles(aiTarget(request)); break;
+    case 'show_sftp': await showFiles(terminal!); break;
     case 'show_settings': openTerminalSettings(); break;
     case 'toggle_split': split(splitPaneIds.length ? 1 : 2); break;
     case 'set_split_layout': {
@@ -1240,19 +1255,22 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       view.hexMode = !view.hexMode; view.hex.hidden = !view.hexMode; scheduleHex(view); break;
     }
     case 'show_signals': {
-      const view = aiTarget(request, true);
+      const view = terminal!;
       if (view.profile.kind !== 'serial') throw new Error('시리얼 탭을 지정하세요.');
       activateAiTab(view);
       view.pane.querySelector<HTMLButtonElement>('button[title="DTR/RTS/BREAK 제어 표시"][aria-pressed="false"]')?.click(); break;
     }
-    case 'choose_log': await api.logStart(aiTarget(request, true).id); break;
-    case 'stop_log': await api.logStop(aiTarget(request, true).id); break;
+    case 'choose_log':
+      if (!await api.logStart(terminal!.id)) throw new Error('로그 저장을 취소했습니다.');
+      break;
+    case 'stop_log': await api.logStop(terminal!.id); break;
     case 'choose_upload': {
-      const view = aiTarget(request, true);
+      const view = terminal!;
       if (filesId !== view.id) await showFiles(view);
-      await api.upload(view.id, input('remote-path').value); break;
+      if (!await uploadFile(view.id)) throw new Error('파일 전송을 취소했습니다.');
+      break;
     }
-    case 'close_tab': await closeView(aiTarget(request, true).id); break;
+    case 'close_tab': await closeView(terminal!.id); break;
     default: throw new Error('지원하지 않는 조작입니다.');
   }
   return '앱 조작을 적용했습니다.';
@@ -1272,8 +1290,8 @@ if (api.ai) mountAiPanel(api.ai, () => {
       throw new Error('AI 작업 탭이 고정되어 있습니다. 고정된 탭의 ID를 지정하거나 대상을 생략하세요.');
     }
   }
-  const needsTarget = request.tabId || sendRequest || ['reconnect', 'clear_terminal', 'read_output'].includes(request.action);
-  const terminal = pinned ?? (needsTarget ? aiTarget(request, true) : undefined);
+  const needsTarget = request.tabId || sendRequest || ['switch_tab', 'disconnect', 'reconnect', 'clear_terminal', 'read_output', 'show_signals', 'choose_log', 'stop_log', 'choose_upload', 'close_tab'].includes(request.action);
+  const terminal = pinned ?? (needsTarget ? aiTarget(request, true) : request.action === 'show_sftp' ? aiTarget(request) : undefined);
   if (request.action === 'run_command' && terminal?.profile.kind !== 'local') {
     throw new Error('현재 명령 실행은 로컬 PowerShell 탭만 지원합니다.');
   }
@@ -1295,7 +1313,7 @@ if (api.ai) mountAiPanel(api.ai, () => {
   }
   return { targetLabel, destination, execute: () => {
     if (sendRequest && aiPinnedTab !== pin) throw new Error('승인 대기 중에 AI 작업 탭이 변경되었습니다.');
-    if (terminal && (views.get(terminal.id) !== terminal || (!pinned && !request.tabId && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
+    if (terminal && (views.get(terminal.id) !== terminal || (!pinned && !request.tabId && request.target && terminal.label !== request.target))) throw new Error('승인 대기 중에 대상 탭이 변경되었습니다.');
     return executeAiAction(request, terminal, savedProfile);
   } };
 }, ({ enabled, shareAllOutput: shareAll }) => {
@@ -1304,12 +1322,24 @@ if (api.ai) mountAiPanel(api.ai, () => {
   renderWorkspace();
 });
 let filesRequest = 0;
+let listedPath: string | undefined;
+async function uploadFile(id: string): Promise<string | null> {
+  if (id !== filesId || !listedPath || listedPath !== value('remote-path')) throw new Error('업로드할 디렉터리를 먼저 열어 주세요.');
+  return api.upload(id, listedPath);
+}
 async function loadFiles(directory: string): Promise<void> {
   if (!filesId) return;
   const id = filesId; const request = ++filesRequest;
+  listedPath = undefined;
+  element('file-list').replaceChildren();
+  set('remote-path', directory);
+  element<HTMLButtonElement>('files-upload').disabled = true;
   const result = await api.listFiles(id, directory);
   if (filesId !== id || request !== filesRequest) return;
-  set('remote-path', result.path); const list = element('file-list'); list.replaceChildren();
+  listedPath = result.path;
+  set('remote-path', result.path);
+  element<HTMLButtonElement>('files-upload').disabled = false;
+  const list = element('file-list');
   for (const file of result.entries) {
     const remote = `${result.path.replace(/\/$/, '')}/${file.name}`; const row = document.createElement('div'); row.className = `file-row${file.directory ? ' directory' : ''}`;
     const symbol = document.createElement('span'); symbol.textContent = file.directory ? '▱' : '▫'; const name = document.createElement('span'); name.className = 'file-name'; name.textContent = file.name; name.title = file.name;
@@ -1339,7 +1369,10 @@ function onEvent(event: AppEvent): void {
     scheduleHex(view);
     scheduleHighlights(view);
   } else if (event.type === 'state') {
-    if (event.state !== 'connected') runningAiCommands.get(view.id)?.(new Error(event.message));
+    if (event.state !== 'connected') {
+      runningAiCommands.get(view.id)?.(new Error(event.message));
+      if (filesId === view.id) { filesId = undefined; sidebarMode('sessions'); }
+    }
     view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? '연결 종료' : '다시 연결'; view.logButton.disabled = !view.log && event.state !== 'connected';
     if (view.profile.kind === 'serial' && event.port) {
       const detail = view.pane.querySelector<HTMLElement>('.details')!;
@@ -1354,7 +1387,7 @@ function onEvent(event: AppEvent): void {
     if (!row) { row = document.createElement('div'); row.id = `transfer-${event.transferId}`; row.className = 'transfer'; element('transfers').prepend(row); }
     row.replaceChildren(); const text = document.createElement('span'); text.textContent = `${event.message} · ${event.bytes.toLocaleString()} / ${event.total.toLocaleString()} bytes`; row.append(text);
     if (event.state === 'running') { row.append(button('취소', () => api.cancelTransfer(event.transferId))); const progress = document.createElement('progress'); progress.max = event.total || 1; progress.value = event.bytes; row.append(progress); }
-    else { if (event.state === 'completed' && filesId === event.id) void run(() => loadFiles(value('remote-path'))); if (event.state === 'error') toast(event.message); }
+    else { if (event.state === 'completed' && filesId === event.id && listedPath && listedPath === value('remote-path')) void run(() => loadFiles(value('remote-path'))); if (event.state === 'error') toast(event.message); }
     while (element('transfers').childElementCount > 30) element('transfers').lastElementChild?.remove();
   }
 }
@@ -1488,9 +1521,10 @@ element('files-close').addEventListener('click', () => { sidebarMode('sessions')
 element('files-form').addEventListener('submit', event => { event.preventDefault(); void run(() => loadFiles(value('remote-path'))); });
 element('files-refresh').addEventListener('click', () => { void run(() => loadFiles(value('remote-path'))); });
 element('files-up').addEventListener('click', () => { void run(() => loadFiles(`${value('remote-path')}/..`)); });
-element('files-upload').addEventListener('click', () => { if (filesId) void run(() => api.upload(filesId!, value('remote-path'))); });
+input('remote-path').addEventListener('input', () => { element<HTMLButtonElement>('files-upload').disabled = listedPath !== value('remote-path'); });
+element('files-upload').addEventListener('click', () => { if (filesId) void run(() => uploadFile(filesId!)); });
 api.onMenu(action => {
-  const current = activeId ? views.get(activeId) : undefined;
+  const current = !homeSelected && activeId ? views.get(activeId) : undefined;
   const controls = { serial: 'new-serial', ssh: 'new-ssh', local: 'new-local', 'local-profile': 'new-local-profile', home: 'home-tab', sessions: 'show-sessions', workspaces: 'workspaces-open', split: 'split', files: 'toolbar-files', log: 'toolbar-log', refresh: 'refresh-ports' };
   if (action === 'palette') openCommandPalette();
   else if (action === 'display') openTerminalSettings();
@@ -1501,27 +1535,30 @@ api.onMenu(action => {
   }
   else if (action in controls) element(controls[action as keyof typeof controls]).click();
   else if (action === 'disconnect' && current) void run(() => api.disconnect(current.id));
-  else if (action === 'clear' && current) current.term.clear();
+  else if (action === 'clear' && current) clearTerminal(current);
   else if (action === 'search' && current) current.pane.querySelector<HTMLInputElement>('.search-box')?.focus();
   else if (action === 'theme-light' || action === 'theme-dark') void run(() => changeTheme(action === 'theme-dark' ? 'dark' : 'light'));
 });
 window.addEventListener('keydown', event => {
   if (event.ctrlKey && event.shiftKey && event.code === 'KeyP') { event.preventDefault(); openCommandPalette(); return; }
   const dialog = element<HTMLDialogElement>('command-palette-dialog');
-  if (!dialog.open) return;
-  if (event.key === 'Escape') return;
+  if (!dialog.open || event.isComposing) return;
+  const inFilter = event.target === input('command-palette-filter');
+  const row = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('.command-palette-row') : null;
+  if (!inFilter && !row) return;
+  const rows = [...dialog.querySelectorAll<HTMLButtonElement>('.command-palette-row')];
+  if (!rows.length) return;
+  const index = row ? rows.indexOf(row) : commandPaletteSelection;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-    const rows = dialog.querySelectorAll<HTMLButtonElement>('.command-palette-row');
-    if (!rows.length) return;
     event.preventDefault();
-    commandPaletteSelection = (commandPaletteSelection + (event.key === 'ArrowDown' ? 1 : rows.length - 1)) % rows.length;
-    renderCommandPaletteList();
+    const next = rows[(index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
+    next.click();
+    next.scrollIntoView({ block: 'nearest' });
+    if (row) next.focus();
   } else if (event.key === 'Enter') {
-    const filter = value('command-palette-filter').toLowerCase();
-    const filtered = commands.filter(command => `${command.name} ${command.body}`.toLowerCase().includes(filter));
-    if (!filtered[commandPaletteSelection]) return;
     event.preventDefault();
-    void run(() => executeCommand(filtered[commandPaletteSelection].id));
+    const id = rows[index]?.dataset.commandId;
+    if (id) void run(() => executeCommand(id));
   }
 });
 for (const id of ['command-palette-close', 'command-palette-cancel']) element(id).addEventListener('click', () => element<HTMLDialogElement>('command-palette-dialog').close());

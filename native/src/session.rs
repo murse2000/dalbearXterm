@@ -42,6 +42,7 @@ pub struct Session {
     pub id: String,
     pub stop: CancellationToken,
     pub done: CancellationToken,
+    pub log_error: OnceLock<String>,
     pub connected: AtomicBool,
     generation: AtomicUsize,
     tx: mpsc::Sender<Request>,
@@ -62,6 +63,7 @@ impl Session {
                 tx,
                 stop: CancellationToken::new(),
                 done: CancellationToken::new(),
+                log_error: OnceLock::new(),
                 connected: AtomicBool::new(false),
                 generation: AtomicUsize::new(0),
                 pending: AtomicUsize::new(0),
@@ -248,6 +250,9 @@ pub async fn run(
     session.connected.store(false, Relaxed);
     session.stop.cancel();
     let log = session.stop_log();
+    if let Err(error) = &log {
+        let _ = session.log_error.set(format!("로그 파일 마무리에 실패했습니다. {error}"));
+    }
     let result = result.and(log);
     if let Some(ready) = ready {
         let _ = ready.send(

@@ -50,6 +50,7 @@ class NativeHost : Form {
     Controls.Add(web); Controls.Add(menu); MainMenuStrip = menu; menu.Enabled = false;
     var terminal = new ToolStripMenuItem("터미널");
     Add(terminal, "로컬 터미널 시작", "local", Keys.Control | Keys.Shift | Keys.T);
+    Add(terminal, "명령 팔레트", "palette", Keys.Control | Keys.Shift | Keys.P);
     Add(terminal, "선택 복사", "copy"); Add(terminal, "붙여넣기", "paste"); Add(terminal, "클립보드…", "clipboard");
     Add(terminal, "출력 지우기", "clear"); Add(terminal, "출력 검색", "search", Keys.Control | Keys.Shift | Keys.F);
     terminal.DropDownItems.Add(new ToolStripSeparator()); terminal.DropDownItems.Add("종료", null, delegate { Close(); });

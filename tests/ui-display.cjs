@@ -31,7 +31,7 @@ const { createFixture } = require('./fixture.cjs');
     await page.waitForFunction(() => document.querySelector('.session-message')?.textContent === '연결됨');
     await page.locator('.session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
     await page.locator('.sendbar select').nth(1).selectOption('lf');
-    await page.locator('.sendbar input').fill('ERROR_CODE_1');
+    await page.locator('.sendbar input').fill('😀ERROR_CODE_1');
     await page.locator('.sendbar button[type=submit]').click();
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(row => row.textContent.includes('ERROR_CODE_1')));
 
@@ -69,6 +69,7 @@ const { createFixture } = require('./fixture.cjs');
     // --- 하이라이트: 텍스트 하이라이트와 정규식 하이라이트가 각각 적용된다.
     const colorPresent = color => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === color);
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === 'rgb(255, 107, 107)'), null, { timeout: 10000 });
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll('.xterm-rows span')].filter(span => getComputedStyle(span).color === 'rgb(255, 107, 107)').map(span => span.textContent).join('')), 'ERROR');
     assert.equal(await page.evaluate(color => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === color), 'rgb(0, 200, 83)'), true, '정규식 하이라이트 적용');
     await page.screenshot({ path: path.join(root, 'highlight.png') });
 
@@ -86,6 +87,16 @@ const { createFixture } = require('./fixture.cjs');
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows span')].every(span => getComputedStyle(span).color !== 'rgb(255, 107, 107)'), null, { timeout: 10000 });
     assert.equal(await page.evaluate(color => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === color), 'rgb(0, 200, 83)'), true, '다른 하이라이트는 유지');
     assert.deepEqual(errors, []);
+
+    // 미리보기에서 스크롤백을 줄인 뒤 취소해도 이전 출력이 검색돼야 한다.
+    await page.evaluate(() => window.terminal.write(document.querySelector('.session-pane').dataset.sessionId,
+      new TextEncoder().encode('line\r\n'.repeat(220) + 'SCROLL_END\r\n')));
+    await page.waitForFunction(() => document.querySelector('.xterm-rows').textContent.includes('SCROLL_END'));
+    await page.locator('#open-display-settings').click();
+    await page.locator('#display-scrollback').fill('100');
+    await page.locator('#terminal-settings-cancel').click();
+    await page.locator('.search-box').fill('ERROR_CODE_1');
+    await page.waitForFunction(() => document.querySelector('.search-count').textContent.endsWith('/1'));
 
     // --- 설정은 재실행 후에도 복원된다.
     await application.close();

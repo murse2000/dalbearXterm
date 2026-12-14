@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, copyFile, readFile, writeFile, readdir, mkdtemp, access } from 'node:fs/promises';
 import path from 'node:path';
+await mkdir('test-results', { recursive: true });
 const root = await mkdtemp(path.resolve('test-results/update-'));
 const app = path.join(root, 'app'); const feed = path.join(root, 'feed'); await mkdir(app); await mkdir(feed);
 const host = path.resolve('.tools/native-host-build');
