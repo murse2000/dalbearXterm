@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { defaults, diagnostic, Stream } from '../src/ai-events';
 import { validate } from '../src/ai-workflow';
 
+test('같은 명령의 반복 경고는 압축하고 다음 명령의 동일 경고는 새로 감지한다', () => {
+  const s = new Stream(() => {});
+  const line = new TextEncoder().encode('demo.c:2: warning: test\n');
+  s.beginCommand();
+  s.push(line, defaults);
+  s.push(line, defaults);
+  assert.equal(s.events().length, 1);
+  s.beginCommand();
+  s.push(line, defaults);
+  assert.equal(s.events().length, 2);
+});
+
 test('공유 출력의 UTF-8 분할, 반복 압축, 오류 전후 문맥, AI별 커서', () => {
   const s = new Stream(() => {});
   const bytes = new TextEncoder().encode('시작\n반복 로그\n반복 로그\nmain.c:12:3: error: 실패\n마침\n');

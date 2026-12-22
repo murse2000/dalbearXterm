@@ -723,16 +723,17 @@ async fn local(
     let pair = native_pty_system().openpty(size(cols, rows))?;
     let mut command = CommandBuilder::new("powershell.exe");
     command.arg("-NoLogo");
-    if show_ipv4 {
+    let init = if show_ipv4 {
         // 요청의 문자열과 관계없이 새 로컬 셸에서 고정 조회만 실행한다.
-        command.args(["-NoProfile", "-NoExit", "-Command", concat!(
+        command.arg("-NoProfile");
+        concat!(
             "Write-Output 'Local IPv4'; ",
             "$connections = Get-NetIPConfiguration | Where-Object { ",
             "$_.NetAdapter.Status -eq 'Up' -and $_.IPv4DefaultGateway }; ",
             "if ($connections) { $connections | Select-Object InterfaceAlias, ",
             "@{Name='IPv4';Expression={$_.IPv4Address.IPAddress -join ', '}} | Format-Table -AutoSize } ",
             "else { Write-Output '(No active interface with an IPv4 default gateway)' }",
-        )]);
+        )
     } else if let Some(script) = startup_script {
         ensure!(
             Path::new(script).is_file(),
@@ -740,13 +741,17 @@ async fn local(
         );
         command.env("DALBEAR_XTERM_STARTUP_SCRIPT", script);
         // 파일 경로를 명령 문자열에 넣지 않고 현재 셸에 스크립트를 불러온다.
-        command.args([
-            "-NoProfile",
-            "-NoExit",
-            "-Command",
-            "$dalbearScript = $env:DALBEAR_XTERM_STARTUP_SCRIPT; Remove-Item Env:DALBEAR_XTERM_STARTUP_SCRIPT; . $dalbearScript",
-        ]);
-    }
+        command.arg("-NoProfile");
+        "$dalbearScript = $env:DALBEAR_XTERM_STARTUP_SCRIPT; Remove-Item Env:DALBEAR_XTERM_STARTUP_SCRIPT; . $dalbearScript"
+    } else {
+        ""
+    };
+    // Windows PowerShell의 외부 프로그램 입출력을 이 탭에서만 BOM 없는 UTF-8로 맞춘다.
+    // 저장한 시작 스크립트에서 별도로 지정한 인코딩은 그대로 유지한다.
+    command.args(["-NoExit", "-Command"]);
+    command.arg(format!(
+        "$OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::InputEncoding = $OutputEncoding; [Console]::OutputEncoding = $OutputEncoding; {init}"
+    ));
     if let Some(home) = std::env::var_os("USERPROFILE") {
         command.cwd(home);
     }

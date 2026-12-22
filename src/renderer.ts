@@ -1209,11 +1209,16 @@ function runPowerShell(view: View, request: AiRequest, job: AiJob): Promise<Excl
   const command = `& { [Console]::WriteLine(); $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${source}')); [Console]::WriteLine('[AI] ' + $source); [Console]::WriteLine('${begin}'); $global:LASTEXITCODE = 0; $ErrorActionPreference = 'Stop'; $code = 1; try { & ([scriptblock]::Create($source)); $ok = $?; if ($LASTEXITCODE) { $code = $LASTEXITCODE } elseif ($ok) { $code = 0 } } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue } finally { [Console]::WriteLine(); [Console]::WriteLine('${finish}' + $code) } }`;
   return new Promise((resolve, reject) => {
     let start: ReturnType<typeof view.term.registerMarker> | undefined;
+    let unread: typeof start;
+    const stream = studio?.streams.get(view.id);
+    stream?.beginCommand();
+    const encoder = new TextEncoder();
     let started = false;
     const stop = (reason?: Error) => {
       clearTimeout(timer);
       listener.dispose();
       start?.dispose();
+      unread?.dispose();
       job.stop = undefined;
       if (reason) reject(reason);
     };
@@ -1225,11 +1230,28 @@ function runPowerShell(view: View, request: AiRequest, job: AiJob): Promise<Excl
       while (first > 0 && buffer.getLine(first)?.isWrapped && line.length < 100) {
         line = (buffer.getLine(--first)?.translateToString(false) ?? '') + line;
       }
-      if (line === begin) {
+      const finished = started && line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length));
+      // ConPTY는 여러 행을 그린 뒤 한 번만 줄바꿈할 수 있다. 읽지 않은 완성 행만 가져온다.
+      if (started && unread && stream && studio?.streams.get(view.id) === stream && buffer.type === 'normal') {
+        const end = finished ? first : last + 1;
+        const from = Math.max(0, unread.line);
+        if (end > from) {
+          let block = '';
+          for (let row = from; row < end; row++) {
+            const wrapped = buffer.getLine(row + 1)?.isWrapped;
+            block += (buffer.getLine(row)?.translateToString(!wrapped) ?? '') + (wrapped ? '' : '\n');
+          }
+          unread.dispose();
+          unread = view.term.registerMarker(end - last - 1);
+          stream.push(encoder.encode(block), studio.rules);
+        }
+      }
+      if (line === begin && !started) {
         started = true;
         job.started = true;
         start = view.term.registerMarker();
-      } else if (started && line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length))) {
+        if (stream) unread = view.term.registerMarker();
+      } else if (finished) {
         const exitCode = Number(line.slice(finish.length));
         let output = '';
         let truncated = !start || start.isDisposed;
@@ -1621,7 +1643,9 @@ function onEvent(event: AppEvent): void {
   if (!view) { if (event.type === 'data') api.ack(event.id, event.bytes.length); return; }
   if (event.type === 'data') {
     const bytes = new Uint8Array(event.bytes); view.term.write(bytes, () => api.ack(event.id, bytes.length));
-    if (event.received !== false && (shareAllOutput || view.shareOutput)) studio?.stream(view.id).push(bytes, studio.rules);
+    if (event.received !== false && (shareAllOutput || view.shareOutput) && !runningAiCommands.has(view.id)) {
+      studio?.stream(view.id).push(bytes, studio.rules);
+    }
     view.hexHistory.append(bytes);
     scheduleHex(view);
     scheduleHighlights(view);

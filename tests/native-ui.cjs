@@ -304,7 +304,7 @@ async function freePort() {
         await page.locator('.session-pane:not([hidden])').getByRole('button', { name: '신호', exact: true }).click();
         assert.equal(await page.locator('.session-pane:not([hidden]) .signals').isVisible(), false);
         const startupScript = path.resolve(root, "로컬 테스트 & '환경'.ps1");
-        await fs.writeFile(startupScript, "$env:DALBEAR_LOCAL_TEST = 'profile'\r\nWrite-Output 'DALBEAR_STARTUP_PROFILE_OK'\r\n");
+        await fs.writeFile(startupScript, "$env:DALBEAR_LOCAL_TEST = 'profile'\r\nif ([Console]::OutputEncoding.CodePage -eq 65001) { Write-Output 'DALBEAR_STARTUP_PROFILE_OK' }\r\n");
         if (await page.locator('#show-sessions').getAttribute('aria-expanded') === 'false') await page.locator('#show-sessions').click();
         await page.locator('#new-local-profile').click();
         await page.locator('#session-name').fill('로컬 시작 스크립트 검증');

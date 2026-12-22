@@ -29,6 +29,14 @@ export class Stream {
       this.silent = true;
     }
   }
+  beginCommand() {
+    this.fragment = '';
+    this.hexTail = '';
+    this.decoder.decode();
+    // 다른 명령에서 같은 오류가 다시 발생하면 별도 이벤트로 기록한다.
+    this.commandStart = this.sequence;
+  }
+  private commandStart = 0;
   push(bytes: Uint8Array, rules: Rules) {
     this.last = Date.now();
     this.silent = false;
@@ -48,7 +56,7 @@ export class Stream {
       if (/^DALBEAR_[a-f0-9]{32}:(?:start|exit:-?\d+)$/.test(text) || text.includes('& { [Console]::WriteLine(); $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(')) continue;
       for (let i = this.alerts.length - 1; i >= 0 && this.alerts[i].after.length < 2; i--) this.alerts[i].after.push(text.slice(0, 120));
       const prev = this.lines.at(-1);
-      if (prev?.text === text) { prev.count++; prev.id = ++this.sequence; continue; }
+      if (prev?.text === text && prev.id > this.commandStart) { prev.count++; prev.id = ++this.sequence; continue; }
       const kind = /hard\s*fault|watchdog|\breset\b|panic|assertion failed/i.test(text) ? '장비 오류·리셋'
         : /timed? ?out|connection (?:reset|closed|lost)|disconnected/i.test(text) ? '연결 경고'
         : /\b(?:error|fatal|warning)\b|undefined reference/i.test(text) ? '빌드·실행 진단' : '';
