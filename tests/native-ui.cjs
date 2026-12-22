@@ -221,7 +221,7 @@ async function freePort() {
         await page.locator('.sendbar input').fill('DALBEAR_NATIVE_SSH_OK'); await page.locator('.sendbar button').click();
         await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_NATIVE_SSH_OK'));
         if (process.env.DALBEAR_TEST_CLIPBOARD === '1') await checkClipboard(page, child.pid);
-        await checkMcp(page, appExe, settings, root);
+        await checkMcp(page, appExe, settings, root, fixture.port);
         const terminalBackground = await page.locator('.terminal-wrap').evaluate(node => getComputedStyle(node).backgroundColor);
         await page.locator('#home-tab').click(); await configureHome(page, run, root);
         assert.ok((await page.locator('#session-count').innerText()).includes('1')); await page.locator('.tab').click();

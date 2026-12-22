@@ -67,6 +67,18 @@ pub async fn run(app: &App, session: &Session, remote: &str, upload: bool) -> Re
     } else {
         tokio::fs::try_exists(&local).await?
     };
+    copy_file(app, session, local, remote, upload, overwrite).await
+}
+
+async fn copy_file(
+    app: &App,
+    session: &Session,
+    local: PathBuf,
+    remote: String,
+    upload: bool,
+    overwrite: bool,
+) -> Result<Value> {
+    let sftp = session.sftp().await?;
     let id = uuid::Uuid::new_v4().to_string();
     let cancel = session.stop.child_token();
     let done = CancellationToken::new();
@@ -112,6 +124,143 @@ pub async fn run(app: &App, session: &Session, remote: &str, upload: bool) -> Re
     app.transfers.lock().unwrap().remove(&id);
     done.cancel();
     outcome
+}
+
+async fn same_file(sftp: &SftpSession, local: &std::path::Path, remote: &str) -> Result<bool> {
+    let mut file = tokio::fs::File::open(local).await?;
+    let meta = file.metadata().await?;
+    ensure!(meta.is_file(), "비교할 일반 파일을 지정하세요.");
+    if sftp.metadata(remote).await?.size != Some(meta.len()) {
+        return Ok(false);
+    }
+    let mut other = sftp.open(remote).await?;
+    let (mut left, mut right) = (vec![0; 32768], vec![0; 32768]);
+    loop {
+        let n = file.read(&mut left).await?;
+        if n == 0 {
+            return Ok(other.read(&mut right[..1]).await? == 0);
+        }
+        other.read_exact(&mut right[..n]).await?;
+        if left[..n] != right[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+pub async fn automation(app: &App, session: &Session, body: &Value) -> Result<Value> {
+    use crate::settings::string;
+    use std::os::windows::fs::MetadataExt;
+    let op = string(body, "operation", 1, 32)?;
+    let request = string(body, "request", 36, 36)?;
+    let active = || app.mcp.active_request(request) && !session.stop.is_cancelled();
+    ensure!(active(), "파일 작업 요청이 종료되었습니다.");
+    let local = PathBuf::from(string(body, "localPath", 1, 4096)?);
+    ensure!(
+        local.is_absolute()
+            && matches!(local.components().next(),
+        Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_))),
+        "로컬 드라이브의 전체 경로를 지정하세요."
+    );
+    let remote = string(body, "remotePath", 1, 4096)?.to_owned();
+    ensure!(
+        remote.starts_with('/') && !remote.split('/').any(|s| s == ".."),
+        "원격 절대 경로를 지정하세요."
+    );
+    let overwrite = body["overwrite"] == true;
+    let sftp = session.sftp().await?;
+    match op {
+        "compare_files" => return Ok(json!({"equal":same_file(&sftp,&local,&remote).await?})),
+        "download_file" | "upload_file" => {
+            let upload = op == "upload_file";
+            let exists = if upload {
+                sftp.try_exists(remote.as_str()).await?
+            } else {
+                tokio::fs::try_exists(&local).await?
+            };
+            ensure!(
+                !exists || overwrite,
+                "대상 파일이 이미 있습니다. 교체하려면 overwrite를 지정하세요."
+            );
+            ensure!(active(), "파일 작업 요청이 종료되었습니다.");
+            return copy_file(app, session, local, remote, upload, exists).await;
+        }
+        "sync_directory" => {}
+        _ => bail!("지원하지 않는 파일 작업입니다."),
+    }
+    let apply = body["apply"] == true;
+    let mut dirs = vec![(local, remote)];
+    let mut changes = Vec::new();
+    let mut changed = 0;
+    let (mut scanned, mut conflicts, mut copied) = (0, 0, 0);
+    while let Some((dir, destination)) = dirs.pop() {
+        ensure!(active(), "동기화가 중지되었습니다.");
+        ensure!(
+            tokio::fs::symlink_metadata(&dir).await?.file_attributes() & 0x400 == 0,
+            "연결된 폴더는 동기화할 수 없습니다."
+        );
+        if sftp.try_exists(destination.as_str()).await? {
+            ensure!(
+                sftp.symlink_metadata(destination.as_str()).await?.is_dir(),
+                "원격 디렉터리를 확인하세요."
+            );
+        } else if apply {
+            sftp.create_dir(destination.as_str()).await?;
+        }
+        let mut entries = tokio::fs::read_dir(dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            ensure!(active(), "동기화가 중지되었습니다.");
+            let path = entry.path();
+            let meta = tokio::fs::symlink_metadata(&path).await?;
+            // 재분석 지점은 원본 폴더 외부를 가리킬 수 있다.
+            if meta.file_attributes() & 0x400 != 0 {
+                continue;
+            }
+            let file = entry
+                .file_name()
+                .into_string()
+                .map_err(|_| anyhow::anyhow!("파일 이름을 확인하세요."))?;
+            let target = format!("{}/{file}", destination.trim_end_matches('/'));
+            if meta.is_dir() {
+                dirs.push((path, target));
+                continue;
+            }
+            if !meta.is_file() {
+                continue;
+            }
+            scanned += 1;
+            let exists = sftp.try_exists(target.as_str()).await?;
+            if exists {
+                ensure!(
+                    sftp.symlink_metadata(target.as_str()).await?.is_regular(),
+                    "원격 일반 파일이 아닙니다."
+                );
+                if same_file(&sftp, &path, &target).await? {
+                    continue;
+                }
+            }
+            let blocked = exists && !overwrite;
+            changed += 1;
+            if blocked {
+                conflicts += 1;
+            }
+            if changes.len() < 30 {
+                changes.push(json!({"target":target.chars().take(180).collect::<String>(),"conflict":blocked}));
+            }
+            if apply && !blocked {
+                ensure!(active(), "동기화가 중지되었습니다.");
+                ensure!(
+                    !copy_file(app, session, path, target, true, exists)
+                        .await?
+                        .is_null(),
+                    "파일 전송이 취소되었습니다."
+                );
+                copied += 1;
+            }
+        }
+    }
+    Ok(
+        json!({"preview":!apply,"scanned":scanned,"changed":changed,"copied":copied,"conflicts":conflicts,"changes":changes}),
+    )
 }
 
 struct Meter<'a> {

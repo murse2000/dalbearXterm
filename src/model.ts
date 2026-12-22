@@ -10,6 +10,21 @@ export const profileSchema = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('local'), startupScript: z.string().max(4096).regex(/^[a-z]:[\\/][^\x00-\x1f]+\.ps1$/i, 'PowerShell 스크립트의 전체 .ps1 경로를 입력하세요.').optional() })
 ]);
 export type Profile = z.infer<typeof profileSchema>;
+const aiName = z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f\x7f]+$/);
+const aiConnection = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('local'), name: aiName }),
+  z.strictObject({ kind: z.literal('serial'), name: aiName, path: z.string().regex(/^COM[1-9]\d*$/i), baudRate: z.number().default(115200) }),
+  z.strictObject({ kind: z.literal('ssh'), name: aiName, host: z.string().regex(/^[^\s@/\\]+$/), username: z.string().regex(/^[^\s@]+$/),
+    port: z.number().default(22), privateKeyPath: z.string().regex(/^[a-z]:[\\/][^\x00-\x1f]+$/i).optional() })
+]);
+export function temporaryProfile(value: string): Profile {
+  const spec = aiConnection.parse(JSON.parse(value));
+  const base = { ...spec, id: crypto.randomUUID() };
+  if (spec.kind === 'serial') return profileSchema.parse({ ...base, path: spec.path.toUpperCase(),
+    dataBits: 8, stopBits: 1, parity: 'none', flowControl: 'none', localEcho: false, eol: 'cr' });
+  if (spec.kind === 'ssh') return profileSchema.parse({ ...base, auth: spec.privateKeyPath ? 'key' : 'password', privateKeyPath: spec.privateKeyPath ?? '' });
+  return profileSchema.parse(base);
+}
 export const workspaceSchema = z.object({
   ...base,
   tabs: z.array(profileSchema).min(1).max(50),
@@ -67,12 +82,12 @@ export const highlightSchema = z.object({
 export type Highlight = z.infer<typeof highlightSchema>;
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'error';
 export type AppEvent =
-  | { type: 'data'; id: string; bytes: Uint8Array }
+  | { type: 'data'; id: string; bytes: Uint8Array; received?: boolean }
   | { type: 'state'; id: string; state: ConnectionState; message: string; port?: string }
   | { type: 'log'; id: string; active: boolean; message: string }
   | { type: 'transfer'; id: string; transferId: string; bytes: number; total: number; state: 'running' | 'completed' | 'cancelled' | 'error'; message: string };
 export interface RemoteEntry { name: string; directory: boolean; size: number; modified: number; }
-export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; usbDevice?: UsbDevice; }
+export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; vid?: number; pid?: number; usbDevice?: UsbDevice; }
 export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark' | 'copy' | 'paste' | 'clipboard';
 export interface Api {
   ai?: AiApi;

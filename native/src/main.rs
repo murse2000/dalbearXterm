@@ -1,4 +1,6 @@
+mod automation;
 mod mcp;
+mod monitor;
 mod session;
 mod session_log;
 mod settings;
@@ -21,6 +23,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot};
 
 struct App {
+    monitored: Arc<Mutex<monitor::Tracked>>,
     store: Mutex<Store>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     transfers: Mutex<HashMap<String, transfer::Transfer>>,
@@ -141,7 +144,16 @@ impl App {
                     .edit("highlights", body, action.ends_with("save"), 100)
             }
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
-            "mcp-status" | "mcp-enable" | "mcp-disable" | "mcp-share" | "mcp-clear"
+            "process-snapshot" => {
+                let roots = self.sessions.lock().unwrap().iter()
+                    .filter(|(_, session)| !session.done.is_cancelled())
+                    .filter_map(|(id, session)| Some((*session.shell_pid.get()?, id.clone())))
+                    .collect();
+                let monitored = self.monitored.clone();
+                tokio::task::spawn_blocking(move || monitor::snapshot(roots, &mut monitored.lock().unwrap(), &body)).await?
+            }
+            "workflow-step" => self.mcp.workflow_step(&body).await,
+            "tool-profile" | "tool-profile-set" | "mcp-clients" | "mcp-status" | "mcp-enable" | "mcp-disable" | "mcp-share" | "mcp-clear"
             | "mcp-claim" | "mcp-resolve" | "mcp-approve-sends" | "mcp-approve-actions" | "mcp-watch-all"
             | "mcp-tab-rename" | "mcp-tab-close" => self.mcp.invoke(action, &body),
             "mcp-watch" => {
@@ -228,6 +240,11 @@ impl App {
                 }
                 let entry = self.entry(id)?;
                 match action {
+                    "ssh-exec" => return entry.exec(
+                        string(&body, "command", 1, 4096)?,
+                        number(&body, "timeoutMs", 1, 60000)? as u64,
+                    ).await,
+                    "file-operation" => return transfer::automation(self, &entry, &body).await,
                     "write" => {
                         let bytes: Vec<u8> = serde_json::from_value(body["bytes"].clone())
                             .context("송신 바이트를 확인하세요.")?;
@@ -369,6 +386,7 @@ async fn shutdown_reports_log_failure_after_all_sessions_stop() {
     let (failed, _) = Session::new("failed".into(), bridge.clone());
     let (other, _) = Session::new("other".into(), bridge.clone());
     let app = Arc::new(App {
+        monitored: Default::default(),
         store: Mutex::new(Store::load(dir.path().to_owned()).unwrap()),
         sessions: Mutex::new(HashMap::from([
             (failed.id.clone(), failed.clone()),
@@ -393,6 +411,7 @@ async fn run(directory: PathBuf) -> Result<()> {
     )?;
     emit(json!({"kind":"theme","theme":store.get("theme")}));
     let app = Arc::new(App {
+        monitored: Default::default(),
         store: Mutex::new(store),
         sessions: Mutex::new(HashMap::new()),
         transfers: Mutex::new(HashMap::new()),

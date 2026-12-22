@@ -24,7 +24,16 @@
     <label class="theme-control">테마<select id="theme-select" aria-label="화면 테마"><option value="light">일반</option><option value="dark">다크</option></select></label>
     <button id="open-display-settings" class="tool-button" title="터미널 글꼴·크기와 키워드 하이라이트 설정 (Ctrl+,)"><span>터미널 설정</span></button>
     <div class="brand"><img class="brand-mark" src="icon.svg" alt="달곰 터미널"><div>dalbear<span>Xterm</span><small>시리얼 · SSH · SFTP</small></div></div>
+    <button type="button" id="layout-open" popovertarget="dev-layout" title="개발 화면 맞춤 설정">화면 맞춤 ▾</button>
   </header>
+  <div id="dev-layout" popover="auto" aria-label="개발 화면 맞춤 설정">
+    <strong>개발 화면</strong>
+    <div id="layout-modes"><button>기본</button><button>펌웨어</button><button>서버</button><button>집중</button></div>
+    <fieldset><legend>상단 도구</legend><div id="layout-tools"></div></fieldset>
+    <label><input type="checkbox" id="layout-icons">아이콘만 표시</label>
+    <label>AI 패널 너비 <input type="range" id="layout-width" min="244" max="540" step="4"><output id="layout-size"></output></label>
+    <button id="layout-reset">기본 배치 복원</button>
+  </div>
   <div class="app-body">
     <aside class="sidebar">
       <nav class="sidebar-rail"><button id="rail-sessions" class="selected" title="저장된 세션">세션</button><button id="rail-files" title="활성 SSH 세션의 SFTP">SFTP</button><button id="rail-ports" title="시리얼 포트 목록">포트</button></nav>
@@ -58,22 +67,73 @@
         <div class="empty-note">dalbearXterm __APP_VERSION__ · 연결 정보는 이 PC에 저장됩니다. 비밀번호와 개인키 암호는 저장하지 않습니다.</div>
       </section>
       <section id="workspace" class="workspace" hidden></section>
-      </div><aside id="ai-panel" class="ai-panel" aria-label="AI 작업 영역" hidden>
+      </div><div id="ai-grip" role="separator" aria-label="AI 패널 너비 조절" aria-orientation="vertical" tabindex="0" title="드래그 또는 방향키로 너비 조절 · 두 번 클릭해 복원"></div>
+      <aside id="ai-panel" class="ai-panel" aria-label="AI 작업 영역" data-page="job" hidden>
+        <div class="ai-top">
         <header><strong>AI 작업 영역</strong><button id="ai-close" class="icon-button" type="button" aria-label="AI 작업 영역 닫기">×</button></header>
         <div class="ai-actions ai-controls"><button id="ai-power" type="button">MCP 켜기</button><button id="ai-config" type="button">연결 설정 복사</button><button id="ai-startup-open" type="button">시작 설정…</button><button id="ai-approve-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 텍스트·키·HEX 전송을 승인합니다." hidden>모든 전송 승인</button><button id="ai-approve-actions" type="button" aria-pressed="false" title="MCP를 끌 때까지 세션 연결·종료, 탭 닫기, 출력 지우기 등 앱 조작을 바로 실행합니다. 전송·출력 공유·업데이트 동의는 별도입니다." hidden>모든 앱 조작 승인</button></div>
         <p id="ai-status" role="status">MCP 꺼짐</p>
         <p id="ai-pinned-tab" role="status" hidden></p>
+        <nav id="ai-pages" aria-label="AI 작업 보기">
+          <button data-page="job" aria-pressed="true">작업</button><button data-page="monitor">모니터</button>
+          <button data-page="tools">도구</button><button data-page="flow">자동화</button>
+        </nav>
+        <div id="ai-badge"></div>
+        </div>
+        <div id="ai-requests" aria-label="AI 승인 요청"></div>
+        <details id="ai-studio">
+          <summary>도구 · 이벤트 · 자동화</summary>
+          <section id="ai-tools-page">
+          <h3>사용할 MCP 도구</h3>
+          <select id="ai-preset" aria-label="도구 프로필"><option>전체</option><option>기본</option><option>펌웨어</option><option>서버</option><option>AI 협업</option><option>사용자 지정</option></select>
+          <button id="ai-apply">프로필 적용</button>
+          <input id="ai-tool-filter" type="search" placeholder="도구 이름 검색" aria-label="도구 이름 검색">
+          <div id="ai-tools"></div>
+          <details><summary>이벤트 조건 · 공유 탭만</summary>
+            <label>문자열 <input id="ai-text" maxlength="80"></label>
+            <label>HEX <input id="ai-hex" maxlength="96" placeholder="AA 55"></label>
+            <label>무출력(초) <input id="ai-idle" type="number" min="0"></label>
+            <label>CPU(%) <input id="ai-cpu" type="number" min="0" max="100"></label>
+            <label>메모리(MiB) <input id="ai-ram" type="number" min="0"></label>
+            <button id="ai-rules">조건 저장</button> 0은 감지 끔
+          </details>
+          <pre id="ai-events"></pre>
+          </section>
+          <section id="ai-flow-page">
+          <h3>워크플로우</h3>
+          <select id="ai-flows" aria-label="자동화 선택"></select>
+          <input id="ai-flow-name" maxlength="64" placeholder="자동화 이름">
+          <textarea id="ai-steps" rows="6" aria-label="단계 JSON" spellcheck="false"></textarea>
+          <div>단계는 이 PC에 저장됩니다. 비밀번호를 넣지 마세요. 실행 시 기본 대상은 현재 탭입니다.</div>
+          <button id="ai-save-flow">저장</button> <button id="ai-run-flow">실행</button>
+          <button id="ai-stop-flow">다음 단계 중지</button>
+          <h3>실행 기록</h3>
+          <pre id="ai-reports"></pre>
+          </section>
+          <div id="ai-feedback" role="status"></div>
+        </details>
+        <details id="ai-monitor">
+          <summary id="monitor-summary">AI 세션 · 프로세스</summary>
+          <div id="monitor-clients"></div>
+          <label title="최근 AI 명령과 결과 100개, 체크포인트 20개가 이 PC에 저장됩니다. 출력에 민감한 정보가 포함될 수 있습니다."><input type="checkbox" id="ai-remember">재시작 후에도 작업 기록 보관</label>
+          <button id="ai-erase" type="button">기록·체크포인트 삭제</button>
+          <div id="monitor-processes"></div>
+        </details>
         <section id="ai-sharing" hidden>
           <div class="ai-live"><button id="ai-watch-all" type="button" aria-pressed="false" title="MCP가 켜진 동안 현재 탭과 새로 여는 탭의 새 출력을 공유합니다.">모든 탭의 새 출력 공유</button></div>
           <div class="ai-live"><button id="ai-watch" type="button" disabled>이 탭의 새 출력 공유</button><span id="ai-watch-target"></span></div>
+          <details id="ai-manual"><summary>선택한 출력만 공유</summary>
           <button id="ai-capture" type="button">터미널 선택 가져오기</button>
           <textarea id="ai-selection" aria-label="공유할 터미널 출력" maxlength="16000" rows="3" placeholder="공유 전에 내용을 확인하세요."></textarea>
           <div class="ai-actions"><button id="ai-share" type="button">출력 공유</button><button id="ai-clear" type="button">공유 지우기</button></div>
           <pre id="ai-shared" aria-label="현재 공유 중인 내용" hidden></pre>
+          </details>
         </section>
-        <div id="ai-requests" aria-label="AI 승인 요청"></div>
+        <div id="ai-activity">
+        <h3>최근 작업</h3>
         <button id="ai-history-clear" type="button" hidden>승인 내역 지우기</button>
         <div id="ai-history" aria-label="최근 AI 실행"></div>
+        </div>
       </aside></div>
     </main>
   </div>

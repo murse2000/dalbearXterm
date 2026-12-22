@@ -18,7 +18,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", 
 tokio-util = "0.7"
 uuid = { version = "1", features = ["v4"] }
 vte = { version = "0.15", default-features = false, features = ["std"] }
-windows-sys = { version = "0.61", features = ["Win32_Devices_Communication"] }
+windows-sys = { version = "0.61", features = ["Win32_Devices_Communication", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading", "Win32_System_ProcessStatus"] }
 
 [profile.release]
 opt-level = "s"

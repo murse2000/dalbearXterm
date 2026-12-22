@@ -37,6 +37,13 @@ const api: Api = {
   clipboardRead: () => invoke('clipboard-read', undefined, true),
   clipboardWrite: text => invoke('clipboard-write', text, true),
   ai: Object.freeze({
+    clients: () => invoke<import('./monitor').Clients>('mcp-clients'),
+    profile: () => invoke<Awaited<ReturnType<import('./ai-panel').AiApi['profile']>>>('tool-profile'),
+    saveProfilePolicy: (name: string, enabled: string[]) => invoke('tool-profile-set', { name, enabled }),
+    workflowStep: (body: object) => invoke<Awaited<ReturnType<import('./ai-panel').AiApi['workflowStep']>>>('workflow-step', body),
+    snapshot: (filter?: object) => invoke<import('./monitor').Snapshot>('process-snapshot', filter),
+    sshExec: (id: string, command: string, timeoutMs: number) => invoke<{ output: string; exitCode: number; truncated: boolean }>('ssh-exec', { id, command, timeoutMs }),
+    fileOperation: (id: string, operation: string, args: object) => invoke<unknown>('file-operation', { ...args, id, operation }),
     status: () => invoke<AiStatus>('mcp-status'),
     startup: () => invoke<AiStartup>('ai-startup'),
     saveStartup: (settings: AiStartup) => invoke<AiStartup>('ai-startup-set', settings),

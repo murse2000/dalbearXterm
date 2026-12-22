@@ -1,4 +1,6 @@
 export interface AiRequest {
+  clientId?: string;
+  clientLabel?: string;
   id: string;
   action: string;
   target: string;
@@ -13,6 +15,13 @@ export interface AiRequest {
 export interface AiStartup { enabled: boolean; approveAllSends: boolean; approveAllActions: boolean; shareAllOutput: boolean }
 export interface AiStatus extends AiStartup { command: string }
 export interface AiApi {
+  profile(): Promise<{available: string[]; profile: {name: string; enabled: string[]} | null}>;
+  saveProfilePolicy(name: string, enabled: string[]): Promise<unknown>;
+  workflowStep(body: object): Promise<{accepted: boolean; message: string; output?: string; exitCode?: number}>;
+  clients(): Promise<import('./monitor').Clients>;
+  snapshot(filter?: object): Promise<import('./monitor').Snapshot>;
+  sshExec(id: string, command: string, timeoutMs: number): Promise<{ output: string; exitCode: number; truncated: boolean }>;
+  fileOperation(id: string, operation: string, args: object): Promise<unknown>;
   startup(): Promise<AiStartup>;
   saveStartup(settings: AiStartup): Promise<AiStartup>;
   status(): Promise<AiStatus>;
@@ -32,6 +41,22 @@ export interface AiApi {
 export type AiResult = string | { message: string; output: string; exitCode?: number; truncated?: boolean };
 
 export const aiLabels: Record<string, string> = {
+  get_context: '공유 출력 요약', list_events: '이벤트 목록', wait_for_event: '이벤트 대기',
+  list_ai_sessions: 'AI 목록', send_ai_message: 'AI 메시지 전송', read_ai_messages: '수신함', broadcast_message: '전체 AI 알림',
+  handoff_task: '작업 인계', wait_for_agent: 'AI 작업 대기', shared_notes: '공용 메모',
+  list_workflows: '자동화 목록', save_workflow: '자동화 저장', run_workflow: '자동화 시작', get_workflow_status: '자동화 결과',
+  list_workspaces: '작업 공간 목록', save_workspace: '작업 공간 저장', open_workspace: '작업 공간 복원', close_workspace: '작업 공간 닫기',
+  list_saved_sessions: '저장된 연결 목록', get_connection_info: '연결 정보 조회', get_command_history: '실행 기록 공유',
+  get_command_result: '실행 결과 공유', save_checkpoint: '체크포인트 저장', load_checkpoint: '체크포인트 공유',
+  get_session_summary: '작업 요약 공유', get_last_error: '최근 오류 공유', list_serial_ports: '시리얼 포트 목록',
+  wait_for_device: '장치 대기', send_and_receive: '시리얼 송수신', capture_serial: '시리얼 수집', serial_control: '시리얼 신호 설정',
+  wait_for_pattern: '수신 패턴 대기', analyze_packets: '패킷 분석', list_processes: '프로세스 목록', get_process_tree: '프로세스 계보',
+  get_resource_usage: '리소스 사용량', get_resource_alerts: '리소스 경고', detect_orphans: '고아 프로세스 확인',
+  monitor_process: '프로세스 감시', run_ssh_command: 'SSH 명령 실행', list_remote_files: '원격 파일 목록', upload_file: '파일 업로드',
+  download_file: '파일 다운로드', compare_files: '파일 비교', sync_directory: '디렉터리 동기화',
+  claim_terminal: 'AI 탭 선점', release_terminal: 'AI 탭 반환', execute_batch: 'PowerShell 일괄 실행',
+  cancel_command: '실행 중인 명령 중단', get_terminal_state: '터미널 상태 조회', set_task_status: '작업 진행률 갱신',
+  rename_tab: '터미널 탭 이름 변경', create_connection: '새 터미널 연결',
   home: '홈 열기', switch_tab: '탭 이동', search: '터미널 검색', set_theme: '테마 변경',
   open_session: '저장된 세션 열기', new_ssh: 'SSH 연결 설정 열기', new_serial: '시리얼 연결 설정 열기',
   new_local: '로컬 터미널 열기', disconnect: '연결 종료', send_text: '터미널에 송신',
@@ -47,7 +72,7 @@ export const aiLabels: Record<string, string> = {
 };
 
 export function isAiSend(action: string): boolean {
-  return ['send_text', 'send_batch', 'send_key', 'send_hex', 'run_command'].includes(action);
+  return ['send_text', 'send_batch', 'send_key', 'send_hex', 'run_command', 'execute_batch', 'cancel_command', 'send_and_receive', 'run_ssh_command'].includes(action);
 }
 
 export function mountAiPanel(api: AiApi, selection: () => { title: string; text: string }, prepare: (request: AiRequest) => { targetLabel?: string; destination?: string; preview?: string; execute(): Promise<AiResult> }, onStatus: (status: AiStatus) => void): void {
@@ -183,7 +208,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     const detail = document.createElement('pre');
     const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
     const text = batch ? request.value.replace(/\r\n?/g, '\n') : request.value;
-    detail.textContent = [[prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? text].filter(Boolean).join('\n');
+    detail.textContent = [request.clientLabel, [prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? text].filter(Boolean).join('\n');
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';
@@ -200,15 +225,15 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
           throw new Error(message);
         }
         try {
-          if (request.action === 'run_command') {
-            heading.textContent = 'PowerShell 실행 중';
+          if (['run_command', 'execute_batch', 'run_ssh_command'].includes(request.action)) {
+            heading.textContent = request.action === 'run_ssh_command' ? 'SSH 실행 중' : 'PowerShell 실행 중';
             card.querySelector('.ai-approval-reason')?.remove();
             card.querySelector('.ai-actions')?.remove();
             if (!cards.has(request.id)) { requests.append(card); cards.set(request.id, card); }
           }
           const result = await prepared.execute();
           const { message, output, exitCode, truncated } = typeof result === 'string' ? { message: result, output: undefined } : result;
-          if ((send || request.immediate) && enabled && request.action !== 'list_tabs') {
+          if ((send || request.immediate) && enabled && !['list_tabs', 'get_terminal_state', 'set_task_status', 'get_context', 'list_events', 'get_workflow_status'].includes(request.action)) {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove(); completed.querySelector('.ai-approval-reason')?.remove();
             const prefix = request.approvedAction ? '앱 조작 전체 승인' : '즉시 실행';
@@ -225,12 +250,15 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     if (request.immediate) { void run(() => respond(true)); return; }
     const reason = document.createElement('small');
     reason.className = 'ai-approval-reason';
-    reason.textContent = request.action === 'run_command' ? '전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.'
+    reason.textContent = ['run_command', 'execute_batch', 'run_ssh_command'].includes(request.action) ? '전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.'
+      : ['get_command_history', 'get_command_result', 'get_last_error', 'get_session_summary', 'load_checkpoint'].includes(request.action)
+        ? '기록 공유 승인 대기 · 이전 명령이나 결과를 AI에 공유합니다.'
       : send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
       : request.action === 'read_output' ? '출력 공유 승인 대기 · 기존 출력에 접근합니다.'
       : '앱 조작 승인 대기 · 요청 시 개별 승인 모드였습니다.';
     heading.after(reason);
     actions.append(reject, accept); card.append(actions); requests.append(card); cards.set(request.id, card);
+    panel.scrollTop = 0;
     toggle.textContent = `AI (${cards.size})`;
     accept.onclick = () => { void run(() => respond(true)); };
     reject.onclick = () => { void run(() => respond(false)); };

@@ -21,6 +21,14 @@ async function createFixture(root, options = {}) {
       const session = accept();
       session.on('pty', accept => accept());
       session.on('window-change', accept => accept?.());
+      session.on('exec', (accept, reject, info) => {
+        if (info.command !== 'fixture-check') { reject(); return; }
+        const channel = accept();
+        channel.write('SSH_EXEC_OK\n');
+        channel.stderr.write('SSH_EXEC_STDERR\n');
+        channel.exit(7);
+        channel.end();
+      });
       session.on('shell', accept => {
         const channel = accept();
         if (options.onShell) { options.onShell(channel); return; }
@@ -43,6 +51,7 @@ async function createFixture(root, options = {}) {
           stream.name(request, [{ filename: relative, longname: relative, attrs: attrs(file) }]);
         }));
         for (const event of ['STAT', 'LSTAT']) stream.on(event, wrap((request, remote) => stream.attrs(request, attrs(local(remote)))));
+        stream.on('MKDIR', wrap((request, remote) => { fs.mkdirSync(local(remote)); stream.status(request, STATUS_CODE.OK); }));
         stream.on('OPENDIR', wrap((request, remote) => { const handle = Buffer.alloc(4); handle.writeUInt32BE(++nextHandle); handles.set(nextHandle, { names: fs.readdirSync(local(remote)), directory: local(remote), sent: false }); stream.handle(request, handle); }));
         stream.on('READDIR', wrap((request, handle) => { const entry = handles.get(handle.readUInt32BE()); if (entry.sent) stream.status(request, STATUS_CODE.EOF); else { entry.sent = true; stream.name(request, entry.names.map(name => ({ filename: name, longname: name, attrs: attrs(path.join(entry.directory, name)) }))); } }));
         stream.on('OPEN', wrap((request, remote, flags) => { const handle = Buffer.alloc(4); handle.writeUInt32BE(++nextHandle); const fd = fs.openSync(local(remote), utils.sftp.flagsToString(flags)); handles.set(nextHandle, { fd }); stream.handle(request, handle); }));

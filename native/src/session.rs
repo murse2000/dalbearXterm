@@ -39,6 +39,7 @@ pub enum Operation {
 }
 
 pub struct Session {
+    pub shell_pid: OnceLock<u32>,
     pub id: String,
     pub stop: CancellationToken,
     pub done: CancellationToken,
@@ -59,6 +60,7 @@ impl Session {
         let (tx, rx) = mpsc::channel(16);
         (
             Arc::new(Self {
+                shell_pid: OnceLock::new(),
                 id,
                 tx,
                 stop: CancellationToken::new(),
@@ -139,7 +141,7 @@ impl Session {
             }
             self.pending.fetch_add(chunk.len(), Relaxed);
             emit(
-                json!({"kind":"event", "event":{"type":"data", "id":self.id, "base64":STANDARD.encode(chunk)}}),
+                json!({"kind":"event", "event":{"type":"data", "id":self.id, "received":received, "base64":STANDARD.encode(chunk)}}),
             );
         }
     }
@@ -161,6 +163,42 @@ impl Session {
         tokio::select! {
             _ = self.stop.cancelled() => bail!("연결이 종료되었습니다."),
             result = async { self.tx.send((operation, tx, generation)).await?; rx.await? } => result,
+        }
+    }
+
+    pub async fn exec(&self, command: &str, timeout_ms: u64) -> Result<Value> {
+        let ssh = self.ssh.get().context("SSH 탭이 필요합니다.")?;
+        ensure!(!command.chars().any(char::is_control), "명령은 한 줄로 입력하세요.");
+        let run = async {
+            let mut channel = ssh.channel_open_session().await?;
+            self.output(format!("\r\n[AI SSH] {command}\r\n").as_bytes(), false).await;
+            channel.exec(true, command).await?;
+            channel.eof().await?;
+            let mut output = Vec::new();
+            let mut truncated = false;
+            let mut code = None;
+            while let Some(message) = channel.wait().await {
+                match message {
+                    ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
+                        self.output(&data, true).await;
+                        let keep = data.len().min(12000 - output.len());
+                        output.extend_from_slice(&data[..keep]);
+                        truncated |= keep != data.len();
+                    }
+                    ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                    ChannelMsg::Failure => bail!("SSH 서버가 명령 실행을 거절했습니다."),
+                    ChannelMsg::Close => break,
+                    _ => {}
+                }
+            }
+            let code = code.context("SSH 명령 종료 코드를 받지 못했습니다.")?;
+            self.output(format!("\r\n[AI SSH] 종료 코드 {code}\r\n").as_bytes(), false).await;
+            Ok(json!({"exitCode":code,"output":String::from_utf8_lossy(&output),"truncated":truncated}))
+        };
+        tokio::select! {
+            _ = self.stop.cancelled() => bail!("SSH 연결이 종료되었습니다."),
+            result = timeout(Duration::from_millis(timeout_ms), run) =>
+                result.context("SSH 응답 시간 초과. 원격 작업 종료 여부를 확인하세요.")?,
         }
     }
 
@@ -186,6 +224,8 @@ pub fn ports() -> Result<Value> {
         .map(|port| {
             let mut value = json!({"path": port.port_name});
             if let SerialPortType::UsbPort(usb) = port.port_type {
+                value["vid"] = json!(usb.vid);
+                value["pid"] = json!(usb.pid);
                 if let Some(manufacturer) = usb.manufacturer {
                     value["manufacturer"] = json!(manufacturer);
                 }
@@ -713,6 +753,9 @@ async fn local(
     let mut reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
     let mut child = pair.slave.spawn_command(command)?;
+    if let Some(pid) = child.process_id() {
+        let _ = session.shell_pid.set(pid);
+    }
     drop(pair.slave);
     let (send, mut output) = mpsc::channel(8);
     std::thread::spawn(move || {
