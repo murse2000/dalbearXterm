@@ -476,7 +476,10 @@ async fn main() {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("dalbear-xterm")))
             .context("설정 경로를 찾지 못했습니다.")?;
-        if mcp {
+        if std::env::args().nth(1).as_deref() == Some("--install-mcp") {
+            println!("{}", mcp::install_bridge()?.display());
+            Ok(())
+        } else if mcp {
             mcp::serve(directory).await
         } else {
             run(directory).await

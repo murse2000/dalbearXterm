@@ -122,6 +122,29 @@ struct Client {
 }
 
 static IDENTITY: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+static BRIDGE_COMMAND: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+// 업데이트가 교체하는 current 폴더 밖에서 Codex가 직접 실행한다.
+pub fn install_bridge() -> Result<PathBuf> {
+    let dir = std::env::var_os("DALBEAR_TEST_DATA").map(PathBuf::from)
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("dalbear-xterm")))
+        .context("MCP 브리지 설치 경로를 찾지 못했습니다.")?.join("mcp");
+    fs::create_dir_all(&dir)?;
+    let target = dir.join("dalbear-mcp.exe");
+    let binary = fs::read(std::env::current_exe()?)?;
+    if !fs::read(&target).is_ok_and(|old| old == binary) {
+        let mut file = tempfile::NamedTempFile::new_in(&dir)?;
+        file.write_all(&binary)?;
+        file.flush()?;
+        // 실행 중인 브리지가 잠겨 있으면 다음 앱 시작 때 교체한다.
+        if let Err(err) = file.into_temp_path().persist(&target) {
+            if !target.is_file() || !matches!(err.error.raw_os_error(), Some(5 | 32)) {
+                return Err(err.error.into());
+            }
+        }
+    }
+    Ok(target)
+}
 
 #[derive(Default)]
 struct LiveTab {
@@ -346,6 +369,9 @@ impl Bridge {
     }
 
     pub fn invoke(self: &Arc<Self>, action: &str, body: &Value) -> Result<Value> {
+        if !cfg!(test) && matches!(action, "mcp-status" | "mcp-enable") && BRIDGE_COMMAND.get().is_none() {
+            let _ = BRIDGE_COMMAND.set(install_bridge()?);
+        }
         match action {
             "tool-profile" | "tool-profile-set" => {
                 let path = self.descriptor.with_file_name("mcp-tools.json");
@@ -478,7 +504,7 @@ impl Bridge {
             "approveAllSends": state.endpoint.as_ref().is_some_and(|endpoint| endpoint.approve_all_sends),
             "approveAllActions": state.endpoint.as_ref().is_some_and(|endpoint| endpoint.approve_all_actions),
             "shareAllOutput": state.endpoint.as_ref().is_some_and(|endpoint| endpoint.share_all_output),
-            "command": std::env::current_exe()?
+            "command": BRIDGE_COMMAND.get()
         }))
     }
 
@@ -1059,9 +1085,21 @@ pub async fn serve(directory: PathBuf) -> Result<()> {
                         }
                     });
                     tokio::spawn(async move {
+                        let descriptor = dir.join("mcp-endpoint.json");
+                        let mut connected = None;
+                        let mut last = tokio::time::Instant::now();
                         loop {
-                            let _ = timeout(Duration::from_secs(2), forward(&dir, "heartbeat", &Value::Null)).await;
-                            tokio::time::sleep(Duration::from_secs(15)).await;
+                            let modified = fs::metadata(&descriptor).and_then(|m| m.modified()).ok();
+                            if modified.is_none() {
+                                connected = None;
+                            } else if modified != connected || last.elapsed() >= Duration::from_secs(15) {
+                                connected = match timeout(Duration::from_secs(2), forward(&dir, "heartbeat", &Value::Null)).await {
+                                    Ok(Ok(_)) => modified,
+                                    _ => None,
+                                };
+                                last = tokio::time::Instant::now();
+                            }
+                            tokio::time::sleep(Duration::from_secs(1)).await;
                         }
                     });
                 }

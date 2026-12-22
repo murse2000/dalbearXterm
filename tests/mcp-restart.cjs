@@ -1,0 +1,71 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { createInterface } = require('node:readline');
+const { setTimeout: delay } = require('node:timers/promises');
+const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+
+(async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dalbear-restart-'));
+  const current = path.join(root, 'current');
+  const env = { ...process.env, DALBEAR_TEST_DATA: path.join(root, 'data') };
+  const client = new Client({ name: 'restart-test', version: '1' });
+  let app, exited, replies, sequence = 0;
+  async function start() {
+    await fs.mkdir(current);
+    const exe = path.join(current, 'dalbear-backend.exe');
+    await fs.copyFile('release/native-win-x64/dalbear-backend.exe', exe);
+    app = spawn(exe, [], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
+    exited = once(app, 'exit');
+    replies = createInterface({ input: app.stdout })[Symbol.asyncIterator]();
+    return invoke('mcp-enable');
+  }
+  async function invoke(action, body = {}) {
+    app.stdin.write(JSON.stringify({ kind: 'invoke', action, requestId: ++sequence, body }) + '\n');
+    for (;;) {
+      const msg = JSON.parse((await replies.next()).value);
+      if (msg.kind !== 'reply') continue;
+      assert.equal(msg.ok, true, msg.error);
+      return msg.value;
+    }
+  }
+  async function stop() {
+    app.stdin.end();
+    assert.equal((await exited)[0], 0);
+    app = null;
+  }
+  async function registered() {
+    for (let i = 0; i < 50; i++) {
+      const { clients } = await invoke('mcp-clients');
+      if (clients.length) return clients[0].id;
+      await delay(100);
+    }
+    assert.fail('브리지 자동 등록 시간 초과');
+  }
+  const read = () => client.callTool({ name: 'read_shared_output', arguments: {} });
+  try {
+    const { command } = await start();
+    assert.equal(command, path.join(env.DALBEAR_TEST_DATA, 'mcp', 'dalbear-mcp.exe'));
+    await client.connect(new StdioClientTransport({ command, args: ['--mcp'], env }));
+    const id = await registered();
+    await invoke('mcp-share', { title: '첫 앱', text: '교체 전' });
+    assert.match((await read()).content[0].text, /교체 전/);
+    await stop();
+    await fs.rm(current, { recursive: true });
+    assert.equal((await read()).isError, true);
+    assert.ok((await client.listTools()).tools.length);
+    assert.equal((await start()).command, command);
+    assert.equal(await registered(), id);
+    await invoke('mcp-share', { title: '새 앱', text: '교체 후' });
+    assert.match((await read()).content[0].text, /교체 후/);
+    console.log('MCP 브리지 유지, 자동 재등록, 한글 출력 확인 완료');
+  } finally {
+    await client.close();
+    if (app) await stop();
+    await fs.rm(root, { recursive: true, maxRetries: 5 });
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
