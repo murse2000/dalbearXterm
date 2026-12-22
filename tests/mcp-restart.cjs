@@ -55,7 +55,8 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
     await invoke('mcp-share', { title: '첫 앱', text: '교체 전' });
     assert.match((await read()).content[0].text, /교체 전/);
     await stop();
-    await fs.rm(current, { recursive: true });
+    // Windows에서 프로세스 종료 직후 실행 파일 잠금이 풀릴 때까지 기다린다.
+    await fs.rm(current, { recursive: true, maxRetries: 5 });
     assert.equal((await read()).isError, true);
     assert.ok((await client.listTools()).tools.length);
     assert.equal((await start()).command, command);
