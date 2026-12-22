@@ -130,7 +130,7 @@ export async function processQuery(api: AiApi, action: string, args: { tabId?: s
   return { total: results.length, entries: results.slice(start, start + 30) };
 }
 
-export function mountMonitor(api: AiApi, pins: Assignments, tabs: () => Map<string, string>, globalPin: () => string | undefined, sampled: (rows: ReturnType<Samples['update']>) => void) {
+export function mountMonitor(api: AiApi, pins: Assignments, tabs: () => Map<string, string>, globalPin: () => string | undefined, sampled: (rows: ReturnType<Samples['update']>) => void, dashboard: (state: Clients) => void) {
   const panel = document.getElementById('ai-panel')!;
   const details = document.querySelector<HTMLDetailsElement>('#ai-monitor')!;
   const summary = document.getElementById('monitor-summary')!;
@@ -164,6 +164,7 @@ export function mountMonitor(api: AiApi, pins: Assignments, tabs: () => Map<stri
       if (panel.hidden && !pins.size) return;
       const state = await api.clients();
       for (const [id, pin] of pins.offline(state.clients)) if (pin.automatic) pins.release(id, pin.id);
+      dashboard(state);
       const status = state.recovering ? '복구 중' : state.enabled ? '연결 허용' : '꺼짐';
       summary.textContent = 'MCP ' + status + ' · AI ' + state.clients.length + ' · 대기 ' + state.pending + ' · 프로세스 ' + total + (warnings ? ' · ⚠ ' + warnings : '');
       if (!details.open || clients.contains(document.activeElement)) return;

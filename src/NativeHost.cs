@@ -56,6 +56,8 @@ class NativeHost : Form {
     terminal.DropDownItems.Add(new ToolStripSeparator()); terminal.DropDownItems.Add("종료", null, delegate { Close(); });
     var sessions = new ToolStripMenuItem("세션"); Add(sessions, "새 시리얼 연결", "serial", Keys.Control | Keys.Shift | Keys.N); Add(sessions, "새 SSH 연결", "ssh"); Add(sessions, "새 로컬 세션 설정…", "local-profile"); Add(sessions, "저장된 세션", "sessions"); Add(sessions, "작업 공간…", "workspaces"); Add(sessions, "현재 연결 종료", "disconnect");
     var view = new ToolStripMenuItem("보기"); Add(view, "시작 화면", "home"); Add(view, "화면 분할", "split"); Add(view, "SFTP 파일", "files"); Add(view, "터미널 설정", "display", Keys.Control | Keys.Oemcomma);
+    Add(view, "집중 모드", "zen", Keys.F11);
+    Add(view, "터미널 팝아웃", "pop-terminal");
     var themes = new ToolStripMenuItem("테마"); themes.DropDownItems.AddRange(new ToolStripItem[] { lightTheme, darkTheme }); view.DropDownItems.Add(themes);
     lightTheme.Click += delegate { web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "menu", action = "theme-light" })); };
     darkTheme.Click += delegate { web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "menu", action = "theme-dark" })); };
@@ -81,7 +83,33 @@ class NativeHost : Form {
         web.CoreWebView2.Settings.IsStatusBarEnabled = false;
         web.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled = false;
         web.CoreWebView2.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e) { if (e.Uri != Origin + "index.html") e.Cancel = true; };
-        web.CoreWebView2.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
+        web.CoreWebView2.NewWindowRequested += async delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e) {
+          e.Handled = true;
+          if (!e.IsUserInitiated || e.Uri != "about:blank" || closing) return;
+          var wait = e.GetDeferral();
+          var popup = new Form { Width = 960, Height = 600, MinimumSize = new Size(420, 260), Icon = Icon, Text = "dalbearXterm" };
+          var pane = new WebView2 { Dock = DockStyle.Fill };
+          popup.Controls.Add(pane);
+          try {
+            popup.Show(this);
+            await pane.EnsureCoreWebView2Async(environment);
+            var child = pane.CoreWebView2;
+            child.SetVirtualHostNameToFolderMapping("app.dalbear.invalid", Path.Combine(root, "web"), CoreWebView2HostResourceAccessKind.DenyCors);
+            child.Settings.AreHostObjectsAllowed = false;
+            child.Settings.AreDevToolsEnabled = false;
+            child.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            child.NavigationStarting += (s, a) => { a.Cancel = a.Uri != "about:blank"; };
+            child.NewWindowRequested += (s, a) => { a.Handled = true; };
+            child.DownloadStarting += (s, a) => { a.Cancel = true; };
+            child.PermissionRequested += (s, a) => { a.State = CoreWebView2PermissionState.Deny; };
+            child.DocumentTitleChanged += (s, a) => { popup.Text = child.DocumentTitle; };
+            child.WindowCloseRequested += (s, a) => popup.BeginInvoke(new Action(popup.Close));
+            e.NewWindow = child;
+          } catch (Exception error) {
+            popup.Dispose();
+            BeginInvoke(new Action(delegate { AppTheme.ShowMessage(this, error.Message, "터미널 분리 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); }));
+          } finally { wait.Complete(); }
+        };
         web.CoreWebView2.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs e) { e.Cancel = true; };
         web.CoreWebView2.PermissionRequested += delegate(object sender, CoreWebView2PermissionRequestedEventArgs e) {
           e.State = e.PermissionKind == CoreWebView2PermissionKind.ClipboardRead && e.IsUserInitiated && e.Uri.StartsWith(Origin) ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
@@ -89,6 +117,7 @@ class NativeHost : Form {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
+          if (message == "\"zen-on\"" || message == "\"zen-off\"") { menu.Visible = message == "\"zen-off\""; return; }
           if (message.Length > 1024 * 1024) return;
           if (message.StartsWith("\"", StringComparison.Ordinal)) {
             var clipboardRequest = e.TryGetWebMessageAsString();
@@ -117,21 +146,29 @@ class NativeHost : Form {
     if (web.CoreWebView2 != null) web.CoreWebView2.Profile.PreferredColorScheme = AppTheme.Dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
     lightTheme.Checked = !AppTheme.Dark; darkTheme.Checked = AppTheme.Dark;
   }
+  void UpdateState(string status) {
+    if (!closing && !IsDisposed && web.CoreWebView2 != null)
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "update-state", status = "실행 v" + Version + " · " + status }));
+  }
   async Task CheckUpdates(bool manual) {
     if (checkingUpdates || closing) return;
     if (updateDialog != null && !updateDialog.IsDisposed) { updateDialog.Show(); updateDialog.BringToFront(); return; }
     checkingUpdates = true;
+    UpdateState("확인 중");
     try {
       var manager = new UpdateManager(new GithubSource("https://github.com/murse2000/dalbearXterm", null, false));
       if (!manager.IsInstalled) {
+        UpdateState("개발 빌드");
         if (manual) AppTheme.ShowMessage(this, "GitHub 릴리즈의 설치 파일 또는 Portable.zip으로 실행하면 업데이트를 사용할 수 있습니다.", "업데이트 확인");
         return;
       }
       update = new UpdateConsent(new GithubUpdater(manager)); await update.CheckAsync();
       if (IsDisposed || closing) return;
-      if (update.Candidate == null) { if (manual) AppTheme.ShowMessage(this, "현재 최신 버전입니다. (" + Version + ")", "업데이트 확인"); return; }
-      updateDialog = new UpdateDialog(update, delegate { restartForUpdate = true; Close(); }); updateDialog.Icon = Icon; updateDialog.Show(this);
-    } catch (Exception error) { if (manual && !IsDisposed && !closing) AppTheme.ShowMessage(this, "업데이트를 확인하지 못했습니다.\n" + error.Message, "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+      if (update.Candidate == null) { UpdateState("최신 버전"); if (manual) AppTheme.ShowMessage(this, "현재 최신 버전입니다. (" + Version + ")", "업데이트 확인"); return; }
+      var target = "v" + update.Candidate.TargetFullRelease.Version + " · ";
+      UpdateState(target + "다운로드 대기");
+      updateDialog = new UpdateDialog(update, delegate { restartForUpdate = true; Close(); }, state => UpdateState(target + state)); updateDialog.Icon = Icon; updateDialog.Show(this);
+    } catch (Exception error) { UpdateState("확인 실패"); if (manual && !IsDisposed && !closing) AppTheme.ShowMessage(this, "업데이트를 확인하지 못했습니다.\n" + error.Message, "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     finally { checkingUpdates = false; }
   }
   void Add(ToolStripMenuItem parent, string label, string action, Keys shortcut = Keys.None) {

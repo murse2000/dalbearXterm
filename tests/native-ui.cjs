@@ -54,7 +54,7 @@ async function freePort() {
           if (!page) await new Promise(resolve => setTimeout(resolve, 25));
         }
         const errors = []; page.on('pageerror', error => errors.push(error.message));
-        await page.waitForSelector('.home-brand');
+        await page.waitForSelector('.home-brand', { state: index === 1 ? 'attached' : 'visible' });
         await page.waitForFunction(() => document.querySelector('#profiles .profile-empty'));
         await page.waitForFunction(() => document.querySelector('#ports .port, #ports .profile-empty'));
         report.startupMs.push(performance.now() - started);
@@ -103,6 +103,34 @@ async function freePort() {
             assert.equal(new Set(positions).size, count);
           };
           await chooseSplit(2);
+          const grip = page.locator('.grip-x');
+          const bounds = await grip.boundingBox();
+          await page.mouse.move(bounds.x + 3, bounds.y + 80);
+          await page.mouse.down(); await page.mouse.move(bounds.x + 100, bounds.y + 80); await page.mouse.up();
+          assert.ok((await grip.boundingBox()).x > bounds.x + 60);
+          await grip.dblclick();
+          await page.locator('#zen').click();
+          assert.equal(await page.locator('.app-header').isVisible(), false);
+          await page.keyboard.press('Escape');
+          await page.locator('#notifications').click();
+          await page.locator('#update-state').waitFor();
+          await page.keyboard.press('Escape');
+          const popId = await page.locator('.tab.active').getAttribute('data-session-id');
+          const popPane = await page.locator('.session-pane[data-session-id="' + popId + '"]').elementHandle();
+          await page.locator('#pop-terminal').click();
+          await page.waitForFunction(() => document.querySelector('#pop-terminal').textContent === '↙', null, { timeout: 5000 });
+          assert.equal(await visiblePanes.count(), 1);
+          const popState = await popPane.evaluate(n => ({ visible: n.clientWidth, url: n.ownerDocument.URL, title: n.ownerDocument.title, display: getComputedStyle(n).display }));
+          assert.ok(popState.visible > 100 && popState.display === 'flex', JSON.stringify(popState));
+          await popPane.evaluate(n => {
+            n.querySelector('.session-toolbar button[title*="송신"]')?.click();
+            n.querySelector('.sendbar input').value = "Write-Output ('POP' + 'UP_OK')";
+            n.querySelector('.sendbar button').click();
+          });
+          await page.waitForFunction(n => n.querySelector('.xterm-rows').textContent.includes('POPUP_OK'), popPane, { timeout: 5000 });
+          await page.locator('#pop-terminal').click();
+          await page.waitForFunction(() => document.querySelector('#pop-terminal').textContent === '↗', null, { timeout: 5000 });
+          assert.equal(await visiblePanes.count(), 2);
           for (const count of [3, 4]) {
             await page.locator('#new-local').click();
             await page.waitForFunction(count => document.querySelectorAll('.tab').length === count, count);
@@ -118,6 +146,7 @@ async function freePort() {
           report.splitOrder = after.map(id => tabOrder.indexOf(id));
           await page.locator('#show-sessions').click();
           await page.locator('#workspaces-open').click();
+          await page.locator('#auto-resume').check();
           await page.locator('#workspace-name').fill('재실행 배치 검증');
           await page.locator('#workspace-save').click();
           await page.locator('#workspaces-list option').filter({ hasText: '재실행 배치 검증' }).waitFor({ state: 'attached' });
@@ -143,8 +172,12 @@ async function freePort() {
             return legacy.secondaryFirst ? [legacy.secondary, legacy.active] : [legacy.active, legacy.secondary];
           });
         } else if (index === 1) {
+          await page.locator('#workspace[data-pane-count="4"]').waitFor({ timeout: 10000 });
+          assert.equal(await page.locator('.tab').count(), 4);
           await selectTheme('light');
+          if (await page.locator('#show-sessions').getAttribute('aria-expanded') === 'false') await page.locator('#show-sessions').click();
           await page.locator('#workspaces-open').click();
+          await page.locator('#auto-resume').uncheck();
           await page.locator('#workspaces-list').selectOption({ label: '재실행 배치 검증' });
           await page.locator('#workspace-open-saved').click();
           await page.locator('#workspace[data-pane-count="4"]').waitFor();
@@ -304,11 +337,13 @@ async function freePort() {
         await page.locator('.session-pane:not([hidden])').getByRole('button', { name: '신호', exact: true }).click();
         assert.equal(await page.locator('.session-pane:not([hidden]) .signals').isVisible(), false);
         const startupScript = path.resolve(root, "로컬 테스트 & '환경'.ps1");
-        await fs.writeFile(startupScript, "$env:DALBEAR_LOCAL_TEST = 'profile'\r\nif ([Console]::OutputEncoding.CodePage -eq 65001) { Write-Output 'DALBEAR_STARTUP_PROFILE_OK' }\r\n");
+        await fs.writeFile(startupScript, "$env:DALBEAR_LOCAL_TEST = 'profile'\r\nif ([Console]::OutputEncoding.CodePage -eq 65001 -and $env:DX_BOARD -eq 'esp32' -and (Split-Path -Leaf $PWD) -eq 'native') { Write-Output 'DALBEAR_STARTUP_PROFILE_OK' }\r\n");
         if (await page.locator('#show-sessions').getAttribute('aria-expanded') === 'false') await page.locator('#show-sessions').click();
         await page.locator('#new-local-profile').click();
         await page.locator('#session-name').fill('로컬 시작 스크립트 검증');
         await page.locator('#local-startup-script').fill(startupScript);
+        await page.locator('#local-cwd').fill(root);
+        await page.locator('#local-env').fill('DX_BOARD=esp32');
         await page.locator('#save-only').click();
         await page.waitForSelector('#connection-dialog:not([open])', { state: 'attached' });
         await page.locator('#home-tab').click();

@@ -68,5 +68,11 @@ export function createLogFilter(term: Terminal) {
   term.onWriteParsed(schedule);
   term.onResize(schedule);
   term.buffer.onBufferChange(schedule);
-  return { panel, toggle, schedule, dispose: () => clearTimeout(timer) };
+  return { panel, toggle, schedule,
+    settings: () => ({ scope: scope.value, query: query.value, open: !panel.hidden }),
+    restore(state: { scope: string; query: string; open: boolean }) {
+      scope.value = state.scope; query.value = state.query;
+      panel.hidden = !state.open; toggle.setAttribute('aria-pressed', String(state.open)); schedule();
+    },
+    dispose: () => clearTimeout(timer) };
 }

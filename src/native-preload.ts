@@ -29,7 +29,8 @@ bridge.addEventListener('message', ({ data }) => {
     const event = data.event;
     if (event.type === 'data') { const raw = atob(event.base64); event.bytes = Uint8Array.from(raw, char => char.charCodeAt(0)); delete event.base64; }
     for (const listener of events) listener(event);
-  } else if (data.kind === 'menu') for (const listener of menus) listener(data.action);
+  } else if (data.kind === 'update-state') window.dispatchEvent(new CustomEvent('update-state', { detail: data.status }));
+  else if (data.kind === 'menu') for (const listener of menus) listener(data.action);
   else if (data.kind === 'theme') for (const listener of themes) listener(data.theme);
   else if (data.kind === 'mcp-request' || data.kind === 'mcp-request-end') for (const listener of aiRequests) listener(data);
 });

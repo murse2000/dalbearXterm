@@ -3,6 +3,11 @@ use serde_json::{Value, json};
 
 // 이름, 설명, 필수 인수, 선택 인수. 탭 대상은 공통 승인 경로에서 다시 확인한다.
 pub const TOOLS: &[(&str, &str, &[&str], &[&str])] = &[
+    ("run_command_async", "로컬 PowerShell에서 한 줄 실행 후 jobId 반환. 같은 requestKey로 재시도하면 기존 작업 조회", &["tabId", "command"], &["requestKey"]),
+    ("list_jobs", "이 AI의 최근 명령 작업 목록", &[], &["offset"]),
+    ("get_job_output", "내 명령 출력 조회. 다음 offset은 nextOffset, 잘린 시작은 truncated", &["jobId"], &["offset"]),
+    ("wait_for_job", "내 명령 완료 또는 시간 제한까지 대기", &["jobId"], &["timeoutMs", "offset"]),
+    ("cancel_job", "내 실행 작업에 Ctrl+C 전송", &["jobId", "tabId"], &[]),
     (
         "get_context",
         "공유된 최근 출력의 반복 압축, 빌드 진단, 오류 주변 문맥과 예상 토큰 절감량 조회",
@@ -324,6 +329,9 @@ pub fn action(name: &str, args: &Value) -> Result<Value> {
             }),
         };
         ensure!(valid, "인수 형식을 확인하세요: {key}");
+    }
+    if name == "run_command_async" {
+        ensure!(!args["command"].as_str().unwrap_or_default().chars().any(char::is_control), "한 줄 명령을 입력하세요.");
     }
     let mut request = json!({"action":name,"value":args.to_string()});
     if let Some(tab) = args.get("tabId") {

@@ -1,0 +1,97 @@
+const el = (id: string) => document.getElementById(id)!;
+const popups = new Map<string, Window>();
+
+export function notify(message: string) {
+  const list = el('notice-items');
+  const line = document.createElement('div');
+  line.textContent = new Date().toLocaleTimeString('ko-KR') + ' · ' + message;
+  list.prepend(line);
+  if (list.childElementCount > 100) list.lastElementChild?.remove();
+  if (!el('notice-center').matches(':popover-open')) el('notifications').classList.add('unread');
+}
+
+export function updatePopups(theme: string) {
+  for (const win of popups.values()) if (!win.closed) win.document.documentElement.dataset.theme = theme;
+}
+export function popup(id: string) { return popups.get(id); }
+
+export function detach(id: string, label: string, pane: HTMLElement, returned: () => void) {
+  const existing = popup(id);
+  if (existing) { existing.close(); return; }
+  const win = window.open('about:blank', '_blank', 'popup,width=960,height=600');
+  if (!win) throw new Error('별도 창을 열 수 없습니다.');
+  popups.set(id, win);
+  const doc = win.document;
+  doc.title = label + ' · dalbearXterm';
+  doc.documentElement.dataset.theme = document.documentElement.dataset.theme;
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')) {
+    const style = doc.createElement('link');
+    style.rel = 'stylesheet'; style.href = link.href; doc.head.append(style);
+  }
+  doc.body.className = 'detached';
+  doc.body.append(pane);
+  pane.hidden = false;
+  // 창을 닫아도 원래 PTY와 xterm 버퍼를 그대로 유지한다.
+  const timer = setInterval(() => {
+    if (!win.closed) return;
+    clearInterval(timer);
+    popups.delete(id);
+    el('workspace').append(pane);
+    returned();
+  }, 250);
+}
+
+export const ratios = { x: 50, y: 50 };
+export function resizePanes() {
+  const grid = el('workspace');
+  grid.style.setProperty('--col', ratios.x + '%');
+  grid.style.setProperty('--row', ratios.y + '%');
+}
+export function mountWorkbench(changed: () => void) {
+  el('notice-clear').onclick = () => el('notice-items').replaceChildren();
+  el('notice-center').addEventListener('toggle', () => el('notifications').classList.remove('unread'));
+  window.addEventListener('update-state', e => {
+    const state = (e as CustomEvent<string>).detail;
+    el('update-state').textContent = state;
+    if (!/확인 중|최신 버전/.test(state)) notify(state);
+  });
+  const zen = () => {
+    const on = document.body.classList.toggle('zen');
+    (window as unknown as { chrome?: { webview?: { postMessage(value: string): void } } }).chrome?.webview?.postMessage(on ? 'zen-on' : 'zen-off');
+    el('zen').setAttribute('aria-pressed', String(on));
+  };
+  el('zen').onclick = zen;
+  window.addEventListener('keydown', event => {
+    if (event.key === 'F11' || (event.key === 'Escape' && document.body.classList.contains('zen') && !document.querySelector('dialog[open]'))) {
+      event.preventDefault(); event.stopImmediatePropagation(); zen();
+    }
+  }, true);
+  const grid = el('workspace');
+  for (const axis of ['x','y'] as const) {
+    const grip = document.createElement('div');
+    grip.className = 'pane-grip grip-' + axis;
+    grip.tabIndex = 0;
+    grip.setAttribute('role', 'separator');
+    grip.setAttribute('aria-orientation', axis === 'x' ? 'vertical' : 'horizontal');
+    grip.title = '드래그 또는 방향키로 크기 조절 · 두 번 클릭하면 균등 분할';
+    const adjust = (n: number) => {
+      ratios[axis] = Math.max(15, Math.min(85, n));
+      resizePanes();
+    };
+    grip.onpointerdown = e => { e.preventDefault(); grip.setPointerCapture(e.pointerId); };
+    grip.onpointermove = e => {
+      if (!grip.hasPointerCapture(e.pointerId)) return;
+      const box = grid.getBoundingClientRect();
+      adjust(100 * (axis === 'x' ? (e.clientX - box.left) / box.width : (e.clientY - box.top) / box.height));
+    };
+    grip.onlostpointercapture = changed;
+    grip.ondblclick = () => { adjust(50); changed(); };
+    grip.onkeydown = e => {
+      if (!e.key.startsWith('Arrow')) return;
+      e.preventDefault();
+      adjust(ratios[axis] + (['ArrowRight','ArrowDown'].includes(e.key) ? 2 : -2));
+      changed();
+    };
+    grid.append(grip);
+  }
+}

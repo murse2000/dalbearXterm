@@ -357,3 +357,30 @@ body.split .search-box { flex-basis: 65px; }
 .ai-request .ai-actions { justify-content: flex-end; margin-top: 4px; }
 .ai-request .ai-actions button:last-child { border-color: var(--hover-border); }
 .work-area:has(.ai-panel:not([hidden])) .session-toolbar { overflow-x: auto; scrollbar-width: none; }
+
+.workspace { position: relative; --col: 50%; --row: 50%; }
+body.split .workspace:not([hidden]) { grid-template-columns: calc(var(--col) - 1px) minmax(0, 1fr); }
+body.split .workspace:is([data-pane-count="3"],[data-pane-count="4"]) { grid-template-rows: calc(var(--row) - 1px) minmax(0, 1fr); }
+.pane-grip { display: none; position: absolute; z-index: 9; touch-action: none; }
+.split .grip-x { display: block; cursor: col-resize; inset: 0 auto 0 calc(var(--col) - 3px); width: 6px; }
+.split .workspace:not([data-pane-count="2"]) .grip-y { display: block; cursor: row-resize; inset: calc(var(--row) - 3px) 0 auto; height: 6px; }
+.split .workspace[data-pane-count="3"] .grip-y { left: var(--col); }
+.pane-grip:is(:hover,:focus-visible,:active) { background: var(--accent); opacity: .8; }
+body.zen :is(.app-header,.sidebar,.workspace-bar,#ai-grip,#ai-panel,.session-toolbar) { display: none; }
+body.zen .app-body { height: 100vh; }
+body.detached { display: flex; }
+#zen,#notifications,#pop-terminal { height: 19px; align-self: center; font-size: 11px; padding: 0 5px; flex: none; }
+#notice-center { inset: 52px 6px auto auto; margin: 0; width: min(360px,90vw); padding: 10px; max-height: 65vh; border: 1px solid var(--border); background: var(--surface); color: var(--text); box-shadow: 0 5px 18px #0003; }
+#notice-center header,#job-dashboard article { display: flex; gap: 4px; align-items: center; justify-content: space-between; }
+#update-state { margin-top: 6px; padding: 6px; background: var(--selected-bg); }
+#notice-items>div,#job-dashboard article { border-bottom: 1px solid var(--border); padding: 5px 0; overflow-wrap: anywhere; }
+#notifications.unread::after { content: ' ●'; color: var(--accent); }
+#job-dashboard button:first-child { text-align: left; flex: 1; white-space: pre-line; min-width: 0; overflow-wrap: anywhere; }
+#job-dashboard { max-height: 26vh; overflow: auto; }
+#ai-panel:not([data-page=job]) #job-dashboard { display: none; }
+.session-pane.ai-running .details::before { content: 'AI ▶ '; font-weight: bold; color: var(--accent); }
+.session-pane.ai-running .session-toolbar { background: var(--selected-bg); }
+.tab.ai-running { box-shadow: inset 0 -2px #30b4cf; }
+#local-env { width: 100%; resize: vertical; }
+#job-dashboard progress { display: block; width: 100%; height: 5px; margin-top: 3px; accent-color: var(--accent); }
+#job-dashboard small { color: var(--secondary); }

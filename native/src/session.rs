@@ -280,7 +280,7 @@ pub async fn run(
                 cols,
                 rows,
                 show_ipv4,
-                profile["startupScript"].as_str(),
+                &profile,
                 rx,
                 &mut ready,
             )
@@ -710,7 +710,7 @@ async fn local(
     cols: u16,
     rows: u16,
     show_ipv4: bool,
-    startup_script: Option<&str>,
+    profile: &serde_json::Value,
     mut rx: mpsc::Receiver<Request>,
     ready: &mut Option<oneshot::Sender<Result<()>>>,
 ) -> Result<()> {
@@ -723,6 +723,12 @@ async fn local(
     let pair = native_pty_system().openpty(size(cols, rows))?;
     let mut command = CommandBuilder::new("powershell.exe");
     command.arg("-NoLogo");
+    let startup_script = profile["startupScript"].as_str();
+    if let Some(env) = profile["environment"].as_str() {
+        for line in env.lines() {
+            if let Some((key, value)) = line.split_once('=') { command.env(key, value); }
+        }
+    }
     let init = if show_ipv4 {
         // 요청의 문자열과 관계없이 새 로컬 셸에서 고정 조회만 실행한다.
         command.arg("-NoProfile");
@@ -752,7 +758,10 @@ async fn local(
     command.arg(format!(
         "$OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::InputEncoding = $OutputEncoding; [Console]::OutputEncoding = $OutputEncoding; {init}"
     ));
-    if let Some(home) = std::env::var_os("USERPROFILE") {
+    if let Some(cwd) = profile["cwd"].as_str() {
+        ensure!(Path::new(cwd).is_dir(), "시작 폴더를 찾지 못했습니다.");
+        command.cwd(cwd);
+    } else if let Some(home) = std::env::var_os("USERPROFILE") {
         command.cwd(home);
     }
     let mut reader = pair.master.try_clone_reader()?;

@@ -63,7 +63,7 @@ const ACTIONS: &[&str] = &[
     "close_tab",
 ];
 const IMMEDIATE_ACTIONS: &[&str] = &[
-    "get_context", "list_events", "wait_for_event", "get_workflow_status",
+    "list_jobs", "get_job_output", "wait_for_job", "get_context", "list_events", "wait_for_event", "get_workflow_status",
     "capture_serial", "wait_for_pattern", "analyze_packets",
     "get_terminal_state", "set_task_status", "release_terminal",
     "list_tabs",
@@ -79,7 +79,7 @@ const IMMEDIATE_ACTIONS: &[&str] = &[
     "show_settings",
     "show_palette",
 ];
-const SEND_ACTIONS: &[&str] = &["send_text", "send_batch", "send_key", "send_hex", "run_command", "execute_batch", "cancel_command", "run_ssh_command", "send_and_receive"];
+const SEND_ACTIONS: &[&str] = &["run_command_async", "cancel_job", "send_text", "send_batch", "send_key", "send_hex", "run_command", "execute_batch", "cancel_command", "run_ssh_command", "send_and_receive"];
 // 출력 열람과 터미널 전송은 앱 조작 승인으로 허용하지 않는다.
 const APP_ACTIONS: &[&str] = &[
     "list_ai_sessions", "send_ai_message", "read_ai_messages", "broadcast_message", "handoff_task",

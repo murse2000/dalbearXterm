@@ -51,7 +51,7 @@ sealed class UpdateDialog : Form {
   readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 15, Margin = new Padding(0, 0, 0, 10) };
   readonly CancellationTokenSource cancellation = new CancellationTokenSource();
   bool downloading;
-  public UpdateDialog(UpdateConsent update, Action restart) {
+  public UpdateDialog(UpdateConsent update, Action restart, Action<string> report = null) {
     this.update = update; this.restart = restart;
     Font = new Font("Malgun Gothic", 10F);
     Text = "dalbearXterm 업데이트"; ClientSize = new Size(620, 500); MinimumSize = new Size(540, 440);
@@ -78,13 +78,15 @@ sealed class UpdateDialog : Form {
         if (update.ApproveInstall(consent)) { primary.Enabled = false; later.Enabled = false; restart(); }
         return;
       }
+      if (report != null) report("다운로드 중");
       downloading = true; primary.Enabled = false; later.Text = "다운로드 취소"; status.Text = "다운로드·무결성 검사 중…";
       var reporter = new Progress<int>(percent => { if (!IsDisposed) progress.Value = Math.Max(0, Math.Min(100, percent)); });
       try {
         await update.DownloadAsync(true, percent => ((IProgress<int>)reporter).Report(percent), cancellation.Token);
+        if (report != null) report("다운로드 완료 · 설치 승인 대기");
         if (!IsDisposed) { status.Text = "검사가 끝났습니다. 설치에 동의하면 연결을 종료하고 재시작합니다."; primary.Text = "설치하고 재시작"; later.Text = "나중에"; }
-      } catch (OperationCanceledException) { }
-      catch (Exception error) { if (!IsDisposed) { status.Text = "업데이트 실패: " + error.Message; later.Text = "나중에"; } }
+      } catch (OperationCanceledException) { if (report != null) report("다운로드 취소"); }
+      catch (Exception error) { if (report != null) report("다운로드 실패"); if (!IsDisposed) { status.Text = "업데이트 실패: " + error.Message; later.Text = "나중에"; } }
       finally { downloading = false; if (!IsDisposed) primary.Enabled = true; }
     };
   }

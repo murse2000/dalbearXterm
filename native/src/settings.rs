@@ -276,6 +276,7 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                 "secondary",
                 "secondaryFirst",
                 "panes",
+                "project",
             ]
         }
         "profiles" => {
@@ -346,7 +347,18 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                             "PowerShell 스크립트의 전체 .ps1 경로를 입력하세요."
                         );
                     }
-                    &["id", "name", "kind", "startupScript"]
+                    if v.get("cwd").is_some() {
+                        let cwd = string(&v, "cwd", 1, 4096)?;
+                        ensure!(Path::new(cwd).is_absolute() && !cwd.chars().any(char::is_control), "시작 폴더를 확인하세요.");
+                    }
+                    if v.get("environment").is_some() {
+                        for line in string(&v, "environment", 1, 4096)?.split('\n') {
+                            let (key, val) = line.split_once('=').context("환경 변수 형식을 확인하세요.")?;
+                            ensure!(!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                                && !val.contains(['\r','\0']), "환경 변수 형식을 확인하세요.");
+                        }
+                    }
+                    &["id", "name", "kind", "startupScript", "cwd", "environment"]
                 }
             }
         }

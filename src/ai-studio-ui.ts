@@ -2,7 +2,7 @@ import type { AiApi } from './ai-panel';
 import type { Studio } from './ai-studio';
 import { allowed } from './ai-workflow';
 
-const base = 'list_tabs request_app_action get_terminal_state run_command read_live_output wait_for_output search_output get_context list_events wait_for_event cancel_command execute_batch list_workflows run_workflow save_workflow get_workflow_status'.split(' ');
+const base = 'list_tabs request_app_action get_terminal_state run_command run_command_async list_jobs get_job_output wait_for_job cancel_job read_live_output wait_for_output search_output get_context list_events wait_for_event cancel_command execute_batch list_workflows run_workflow save_workflow get_workflow_status'.split(' ');
 const groups: Record<string, RegExp> = {
   '기본': /^$/, '펌웨어': /serial|device|pattern|packet|send_and_receive|connection/,
   '서버': /ssh|remote|file|directory|process|resource|orphan|connection/,

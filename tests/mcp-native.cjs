@@ -21,7 +21,7 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
   await client.connect(transport);
   try {
     const tools = (await client.listTools()).tools.map(tool => tool.name);
-    assert.equal(new Set(tools).size, 60);
+    assert.equal(new Set(tools).size, 65);
     for (const name of ['claim_terminal', 'release_terminal', 'get_terminal_state', 'cancel_command', 'set_task_status', 'search_output', 'execute_batch', 'create_connection', 'read_shared_output', 'read_live_output', 'list_tabs', 'run_command', 'wait_for_output', 'set_split_layout', 'request_app_action']) assert.ok(tools.includes(name));
     assert.equal((await call('read_shared_output')).isError, true);
     await page.locator('#ai-toggle').click(); await page.locator('#ai-power').click();
@@ -48,7 +48,7 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
     assert.equal((await call('list_ai_sessions')).isError, true);
     await page.locator('#ai-preset').selectOption('전체');
     await page.locator('#ai-apply').click();
-    await page.locator('#ai-feedback').getByText(/60개/).waitFor();
+    await page.locator('#ai-feedback').getByText(/65개/).waitFor();
     await page.locator('#ai-pages [data-page=job]').click();
     assert.equal(await approveAll.getAttribute('aria-pressed'), 'false');
     assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
@@ -392,6 +392,25 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
       assert.equal((await state()).task.progress, 42);
       await page.locator('#monitor-clients').getByText('빌드 확인 · 42%').waitFor();
       const run = command => result(call('run_command', { tabId, command }));
+      assert.match((await run('Get-Location')).output, /Path/);
+      const args = { tabId, command: "Write-Output '준비'; Start-Sleep -Seconds 2; Write-Output '완료'", requestKey: 'job1' };
+      const asyncJob = await query('run_command_async', args);
+      assert.equal((await query('run_command_async', args)).jobId, asyncJob.jobId);
+      const jobId = asyncJob.jobId;
+      assert.ok((await query('list_jobs')).jobs.some(j => j.jobId === jobId));
+      assert.equal((await query('get_job_output', { jobId })).state, 'running');
+      assert.ok(await page.locator('.tab.ai-running').count());
+      const done = await query('wait_for_job', { jobId });
+      assert.equal(done.state, 'completed');
+      assert.match(await page.locator('#notice-items').textContent(), /PowerShell 실행 완료/);
+      await page.waitForFunction(() => document.querySelector('#job-dashboard progress')?.value === 42, null, { timeout: 5000 });
+      assert.match(done.text, /준비[\s\S]*완료/);
+      assert.equal((await query('get_job_output', { jobId, offset: done.nextOffset })).text, '');
+      assert.equal((await result(other.callTool({ name: 'get_job_output', arguments: { jobId } }))).accepted, false);
+      const slow = await query('run_command_async', { tabId, command: 'Start-Sleep -Seconds 20' });
+      for (let i = 0; i < 50 && !(await state()).canCancel; i++) await page.waitForTimeout(100);
+      assert.equal((await result(call('cancel_job', { jobId: slow.jobId, tabId }))).accepted, true);
+      assert.equal((await query('wait_for_job', { jobId: slow.jobId })).state, 'cancelled');
       const korean = await run(`$ErrorActionPreference='Continue'; node -e "console.log('송신');console.error('연결 종료')" 2>&1 | ForEach-Object { Write-Host "결과=$_ " }`);
       assert.equal(korean.exitCode, 0);
       assert.match(korean.output, /결과=송신/);

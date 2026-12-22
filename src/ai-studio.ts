@@ -14,7 +14,7 @@ export class Studio {
   private exceeded = new Set<string>();
   flows: Workflows;
   render = () => {};
-  constructor(private api: AiApi, private pins: Assignments, private busy: (id: string) => boolean) {
+  constructor(private api: AiApi, private pins: Assignments, private busy: (id: string) => boolean, private notify?: (id: string, kind: string) => void) {
     this.flows = new Workflows(api, () => this.render());
   }
   reset() {
@@ -25,7 +25,7 @@ export class Studio {
     this.flows.stop();
   }
   stream(id: string) {
-    if (!this.streams.has(id)) this.streams.set(id, new Stream(() => this.render()));
+    if (!this.streams.has(id)) this.streams.set(id, new Stream(kind => { this.notify?.(id, kind); this.render(); }));
     return this.streams.get(id)!;
   }
   forget(id: string) {

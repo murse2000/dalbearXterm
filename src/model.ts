@@ -7,7 +7,8 @@ export type UsbDevice = z.infer<typeof usbDeviceSchema>;
 export const profileSchema = z.discriminatedUnion('kind', [
   z.object({ ...base, kind: z.literal('serial'), path: z.string().min(1).max(256), baudRate: z.number().int().min(50).max(4000000), dataBits: z.union([z.literal(5), z.literal(6), z.literal(7), z.literal(8)]), stopBits: z.union([z.literal(1), z.literal(1.5), z.literal(2)]), parity: z.enum(['none', 'even', 'odd', 'mark', 'space']), flowControl: z.enum(['none', 'hardware', 'software']), localEcho: z.boolean(), eol: z.enum(['none', 'cr', 'lf', 'crlf']), usbDevice: usbDeviceSchema.optional() }),
   z.object({ ...base, kind: z.literal('ssh'), host: z.string().trim().min(1).max(253), port: z.number().int().min(1).max(65535), username: z.string().min(1).max(128), auth: z.enum(['key', 'password']), privateKeyPath: z.string().max(4096) }),
-  z.object({ ...base, kind: z.literal('local'), startupScript: z.string().max(4096).regex(/^[a-z]:[\\/][^\x00-\x1f]+\.ps1$/i, 'PowerShell 스크립트의 전체 .ps1 경로를 입력하세요.').optional() })
+  z.object({ ...base, kind: z.literal('local'), cwd: z.string().max(4096).regex(/^[a-z]:[\\/][^\x00-\x1f]*$/i, '시작 폴더의 전체 경로를 입력하세요.').optional(),
+    environment: z.string().max(4096).refine(s => s.split('\n').every(line => /^[a-z_][a-z_0-9]*=[^\0\r]*$/i.test(line)), '환경 변수는 한 줄에 하나씩 이름=값 형식으로 입력하세요.').optional(), startupScript: z.string().max(4096).regex(/^[a-z]:[\\/][^\x00-\x1f]+\.ps1$/i, 'PowerShell 스크립트의 전체 .ps1 경로를 입력하세요.').optional() })
 ]);
 export type Profile = z.infer<typeof profileSchema>;
 const aiName = z.string().trim().min(1).max(40).regex(/^[^\x00-\x1f\x7f]+$/);
@@ -31,6 +32,15 @@ export const workspaceSchema = z.object({
   active: z.number().int().nonnegative(),
   secondary: z.number().int().nonnegative().nullable(),
   secondaryFirst: z.boolean().optional(),
+  project: z.object({
+    x: z.number().min(15).max(85), y: z.number().min(15).max(85),
+    pin: z.number().int(), highlights: z.array(z.lazy((): typeof highlightSchema => highlightSchema)).max(100),
+    settings: z.array(z.object({
+      filter: z.object({ scope: z.string(), query: z.string(), open: z.boolean() }),
+      client: z.string().optional(), label: z.string().optional(), task: z.object({ name: z.string(), progress: z.number() }).optional(),
+      pending: z.boolean(), jobId: z.string().optional()
+    })).max(50)
+  }).optional(),
   panes: z.array(z.number().int().nonnegative()).min(2).max(4).optional()
 }).refine(({ active, secondary, tabs, panes }) =>
   active < tabs.length && (secondary === null || (secondary < tabs.length && secondary !== active)) &&
@@ -88,7 +98,7 @@ export type AppEvent =
   | { type: 'transfer'; id: string; transferId: string; bytes: number; total: number; state: 'running' | 'completed' | 'cancelled' | 'error'; message: string };
 export interface RemoteEntry { name: string; directory: boolean; size: number; modified: number; }
 export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; vid?: number; pid?: number; usbDevice?: UsbDevice; }
-export type MenuAction = 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark' | 'copy' | 'paste' | 'clipboard';
+export type MenuAction = 'zen' | 'pop-terminal' | 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark' | 'copy' | 'paste' | 'clipboard';
 export interface Api {
   ai?: AiApi;
   clipboardRead(): Promise<string>;
