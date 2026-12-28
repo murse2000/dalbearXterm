@@ -38,7 +38,10 @@ app.whenReady().then(async () => {
   const store = new Store(app.getPath('userData'), environment);
   await store.load();
   nativeTheme.themeSource = store.theme();
-  window = new BrowserWindow({ autoHideMenuBar: true, width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  window = new BrowserWindow({ ...(process.platform === 'win32' ? {
+    titleBarStyle: 'hidden' as const, titleBarOverlay: { height: 30, color: '#00000000', symbolColor: store.theme() === 'dark' ? '#eeeeee' : '#333333' },
+    backgroundMaterial: 'mica' as const
+  } : {}), autoHideMenuBar: true, width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   const command = (label: string, action: MenuAction, accelerator?: string) => ({ label, accelerator, click: () => window.webContents.send('menu-action', action) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '터미널', submenu: [command('로컬 터미널 시작', 'local', 'Ctrl+Shift+T'), command('명령 팔레트', 'palette', 'Ctrl+Shift+P'), command('선택 복사', 'copy'), command('붙여넣기', 'paste'), command('클립보드…', 'clipboard'), command('출력 지우기', 'clear'), command('출력 검색', 'search', 'Ctrl+Shift+F'), { type: 'separator' }, { role: 'quit', label: '종료' }] },
@@ -76,7 +79,9 @@ app.whenReady().then(async () => {
   handle('home-appearance', z.undefined(), () => store.homeAppearance());
   handle('home-appearance-set', homeAppearanceSchema, appearance => store.setHomeAppearance(appearance));
   handle('theme-set', themeSchema, async theme => {
-    await store.setTheme(theme); nativeTheme.themeSource = theme; window.setBackgroundColor(theme === 'dark' ? '#1c222b' : '#f3f3f3');
+    await store.setTheme(theme); nativeTheme.themeSource = theme;
+    if (process.platform === 'win32') window.setTitleBarOverlay({ symbolColor: theme === 'dark' ? '#eeeeee' : '#333333' });
+    window.setBackgroundColor(theme === 'dark' ? '#1c222b' : '#f3f3f3');
     for (const name of ['light', 'dark']) { const item = Menu.getApplicationMenu()?.getMenuItemById(`theme-${name}`); if (item) item.checked = name === theme; }
     window.webContents.send('theme', theme); return theme;
   });

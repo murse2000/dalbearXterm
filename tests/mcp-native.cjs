@@ -53,6 +53,18 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
     assert.equal(await approveAll.getAttribute('aria-pressed'), 'false');
     assert.equal(await watchAll.getAttribute('aria-pressed'), 'false');
     assert.match((await result(call('read_shared_output'))).message, /없습니다/);
+    const tempButton = page.locator('#job-dashboard').getByRole('button', {name:'임시 탭', exact:true});
+    await tempButton.waitFor({timeout:10000});
+    await page.evaluate(() => { window.origConfirm = window.confirm; window.confirm = msg => msg.includes("전용 PowerShell"); });
+    await tempButton.click();
+    await page.evaluate(() => { window.confirm = window.origConfirm; delete window.origConfirm; });
+    const temporary = page.locator('.tab').filter({hasText:'임시 ·'});
+    await temporary.waitFor({timeout:8000});
+    const tempId = await temporary.getAttribute('data-session-id');
+    const lease = JSON.parse((await result(call('get_terminal_state',{tabId:tempId}))).output);
+    assert.equal(lease.claimed, true);
+    assert.equal((await result(call('release_terminal',{tabId:tempId}))).accepted, true);
+    await temporary.waitFor({state:'detached',timeout:8000});
     const before = await page.locator('#theme-select').inputValue();
     assert.equal(await approveActions.getAttribute('aria-pressed'), 'false');
     const denied = request('set_theme', { value: before === 'light' ? 'dark' : 'light' });
@@ -394,7 +406,11 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
       assert.equal((await state()).task.progress, 42);
       await page.locator('#monitor-clients').getByText('빌드 확인 · 42%').waitFor();
       const run = command => result(call('run_command', { tabId, command }));
-      assert.match((await run('Get-Location')).output, /Path/);
+      for (let attempt = 0; attempt < 5; attempt++)
+        assert.match((await run('Get-Location')).output, /Path/);
+      const blocked = await run('Get-Location');
+      assert.equal(blocked.accepted, false);
+      assert.match(blocked.message, /반복 차단/);
       const args = { tabId, command: "Write-Output '준비'; Start-Sleep -Seconds 2; Write-Output '완료'", requestKey: 'job1' };
       const asyncJob = await query('run_command_async', args);
       assert.equal((await query('run_command_async', args)).jobId, asyncJob.jobId);

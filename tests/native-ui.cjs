@@ -356,6 +356,7 @@ async function freePort() {
         await page.locator('.session-pane:not([hidden]) .xterm-rows').getByText('DALBEAR_STARTUP_PROFILE_OK', { exact: true }).waitFor();
         await page.locator('#new-local').click();
         const plain = page.locator('.session-pane:not([hidden])');
+        await plain.locator('.xterm-rows').filter({hasText: /PS [A-Z]:.*>/i}).waitFor();
         await plain.getByRole('button', { name: '송신', exact: true }).click();
         await plain.locator('.sendbar input').fill("if (!$env:DALBEAR_LOCAL_TEST) { Write-Output 'DALBEAR_PLAIN_PROFILE_OK' }");
         await plain.locator('.sendbar button').click();

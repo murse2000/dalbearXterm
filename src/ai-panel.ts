@@ -138,6 +138,12 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     } finally { power.disabled = approveAll.disabled = approveActions.disabled = watchAll.disabled = false; }
   }
   toggle.hidden = false;
+  const autoHide = find<HTMLInputElement>('ai-autohide');
+  autoHide.checked = localStorage.getItem('ai.autohide') === 'true';
+  autoHide.onchange = () => localStorage.setItem('ai.autohide', String(autoHide.checked));
+  find('workspace').addEventListener('pointerdown', event => {
+    if (autoHide.checked && !panel.hidden && !cards.size && (event.target as Element).closest('.terminal-wrap')) open(false);
+  });
   toggle.onclick = () => open(Boolean(panel.hidden));
   find('ai-close').onclick = () => open(false);
   const startupDialog = find<HTMLDialogElement>('ai-startup-dialog');

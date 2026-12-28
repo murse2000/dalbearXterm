@@ -22,46 +22,65 @@ export function runPowerShell(view: ShellView, request: AiRequest, job: ShellJob
     const stop = (reason?: Error) => {
       clearTimeout(timer);
       listener.dispose();
+      parsed.dispose();
       unread?.dispose();
       job.stop = undefined;
       if (reason) reject(reason);
     };
-    const listener = view.term.onLineFeed(() => {
+    // ConPTY can paint multiple rows with cursor positioning and no LF between
+    // markers. Scan completed logical lines, never the partially written cursor row.
+    const consume = () => {
       const buffer = view.term.buffer.active;
-      const last = buffer.baseY + buffer.cursorY - 1;
-      let first = last;
-      let line = buffer.getLine(last)?.translateToString(true) ?? '';
-      while (first > 0 && buffer.getLine(first)?.isWrapped && line.length < 100) {
-        line = (buffer.getLine(--first)?.translateToString(false) ?? '') + line;
+      if (buffer.type !== 'normal') return;
+      const cursor = buffer.baseY + buffer.cursorY;
+      if (started && (!unread || unread.isDisposed)) {
+        stop(new Error('출력 위치가 변경되어 작업 결과 수집을 중지했습니다. 탭에서 실행 상태를 확인하세요.'));
+        return;
       }
-      const finished = started && line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length));
-      // ConPTY는 여러 행을 그린 뒤 한 번만 줄바꿈할 수 있다. 읽지 않은 완성 행만 가져온다.
-      if (started && unread && buffer.type === 'normal') {
-        const end = finished ? first : last + 1;
-        const from = Math.max(0, unread.line);
-        if (end > from) {
-          let block = '';
-          for (let row = from; row < end; row++) {
-            const wrapped = buffer.getLine(row + 1)?.isWrapped;
-            block += (buffer.getLine(row)?.translateToString(!wrapped) ?? '') + (wrapped ? '' : '\n');
-          }
-          unread.dispose();
-          unread = view.term.registerMarker(end - last - 1);
-          job.current?.append(block);
-          if (stream && studio?.streams.get(view.id) === stream) stream.push(encoder.encode(block), studio.rules);
+      const from = unread?.line ?? Math.max(0, cursor - view.term.rows);
+      if (from >= cursor) return;
+      let block = '';
+      const flush = () => {
+        if (!block) return;
+        job.current?.append(block);
+        if (stream && studio?.streams.get(view.id) === stream) stream.push(encoder.encode(block), studio.rules);
+      };
+      let row = from;
+      while (row < cursor) {
+        const first = row;
+        let line = '';
+        do {
+          const wrapped = buffer.getLine(row + 1)?.isWrapped;
+          line += buffer.getLine(row)?.translateToString(!wrapped) ?? '';
+          row++;
+          if (!wrapped) break;
+        } while (row < cursor);
+        // A soft wrap can arrive before the rest of the logical line.
+        if (row === cursor && buffer.getLine(row)?.isWrapped && line.length < 128) {
+          row = first;
+          break;
         }
+        if (!started) {
+          if (line === begin) { started = true; job.started = true; }
+          continue;
+        }
+        if (line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length))) {
+          flush();
+          const exitCode = Number(line.slice(finish.length));
+          const { output, truncated } = job.current!.tail();
+          stop();
+          resolve({ message: `PowerShell 실행 완료 · 종료 코드 ${exitCode}`, exitCode, output: output.trimEnd(), truncated });
+          return;
+        }
+        block += line + (buffer.getLine(row)?.isWrapped ? '' : '\n');
       }
-      if (line === begin && !started) {
-        started = true;
-        job.started = true;
-        unread = view.term.registerMarker();
-      } else if (finished) {
-        const exitCode = Number(line.slice(finish.length));
-        const { output, truncated } = job.current!.tail();
-        stop();
-        resolve({ message: `PowerShell 실행 완료 · 종료 코드 ${exitCode}`, exitCode, output: output.trimEnd(), truncated });
-      }
-    });
+      if (!started || row <= from) return;
+      unread?.dispose();
+      unread = view.term.registerMarker(row - cursor);
+      flush();
+    };
+    const listener = view.term.onLineFeed(consume);
+    const parsed = view.term.onWriteParsed(consume);
     const timer = window.setTimeout(() => {
       stop(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
     }, Math.max(0, request.expires - Date.now() - 500));

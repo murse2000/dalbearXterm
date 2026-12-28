@@ -444,3 +444,25 @@ body.minimal:has(.session-pane:not([hidden]) .recording) #tools-toggle::after {
   .workspace-bar { overflow-x: auto; }
   .tabs:not(:empty) { min-width: 112px; }
 }
+/* Keep only empty title space draggable. Interactive controls retain pointer events. */
+.window-actions { display: none; }
+.native-frame .window-actions { display: flex; flex: none; align-self: stretch; margin: -2px -6px -2px 4px; }
+.window-actions button { border: 0; border-radius: 0; background: transparent; color: var(--text); width: 44px; font: 10px "Segoe MDL2 Assets"; }
+.window-actions button:hover { background: var(--bar-hover); }
+#window-close:hover { background: #c42b1c; color: white; }
+.native-frame .workspace-bar { app-region: drag; }
+.workspace-bar :is(button, .tabs, .window-actions) { app-region: no-drag; }
+.native-frame #tools-toggle { margin-left: auto; }
+.native-frame #tab-add { margin-right: 36px; }
+.mica, .mica body { background: transparent; }
+.mica .workspace-bar { background: color-mix(in srgb, var(--bar) 78%, transparent); }
+@media (display-mode: window-controls-overlay) {
+  .workspace-bar, .app-header { app-region: drag; }
+  .app-header :is(button,select,input,label) { app-region: no-drag; }
+  body.minimal .workspace-bar, .app-header { padding-right: calc(100vw - env(titlebar-area-width, 100vw) + 6px); }
+}
+@media (hover: hover) {
+  .tab:not(:hover,:focus-within) .close { opacity: 0; }
+}
+body .terminal-wrap, body.split .terminal-wrap { padding: var(--terminal-padding, 6px); }
+#ai-toggle.has-warning { box-shadow: inset 0 -2px #de8932; }

@@ -29,6 +29,48 @@ class NativeHost : Form {
   bool closing;
   bool shutdownComplete;
   bool backendExited;
+  bool customFrame;
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
+  [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, int[] margins);
+  Rectangle normalFrame;
+  void ToggleMaximize() {
+    if (WindowState == FormWindowState.Maximized) {
+      WindowState = FormWindowState.Normal;
+      if (!normalFrame.IsEmpty) Bounds = normalFrame;
+    } else {
+      normalFrame = Bounds;
+      WindowState = FormWindowState.Maximized;
+    }
+  }
+  protected override void WndProc(ref Message m) {
+    if (customFrame && m.Msg == 0xA3 && m.WParam.ToInt32() == 2) { ToggleMaximize(); return; }
+    // Keep the standard side, bottom and top resize borders and maximized work area.
+    if (customFrame && m.Msg == 0x83 && m.WParam != IntPtr.Zero) {
+      int top = Marshal.ReadInt32(m.LParam, 4), left = Marshal.ReadInt32(m.LParam);
+      base.WndProc(ref m);
+      int border = Math.Max(0, Marshal.ReadInt32(m.LParam) - left);
+      Marshal.WriteInt32(m.LParam, 4, top + (WindowState == FormWindowState.Maximized ? border : Math.Min(4, border)));
+      m.Result = IntPtr.Zero;
+      return;
+    }
+    base.WndProc(ref m);
+  }
+  async Task ConfigureFrame() {
+    try {
+      web.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true;
+    } catch (NotImplementedException) { return; }
+    catch (COMException) { return; }
+    int mica = 2;
+    bool glass = DwmSetWindowAttribute(Handle, 38, ref mica, 4) == 0 &&
+        DwmExtendFrameIntoClientArea(Handle, new int[] { -1, -1, -1, -1 }) == 0;
+    if (glass) web.DefaultBackgroundColor = Color.Transparent;
+    await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+      "document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-frame'" +
+      (glass ? ",'mica'" : "") + "))");
+    customFrame = true;
+    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37);
+  }
   bool fatal;
   string backendError = "";
   UpdateConsent update;
@@ -61,7 +103,7 @@ class NativeHost : Form {
     var themes = new ToolStripMenuItem("테마"); themes.DropDownItems.AddRange(new ToolStripItem[] { lightTheme, darkTheme }); view.DropDownItems.Add(themes);
     lightTheme.Click += delegate { web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "menu", action = "theme-light" })); };
     darkTheme.Click += delegate { web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "menu", action = "theme-dark" })); };
-    view.DropDownItems.Add("전체 화면", null, delegate { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; });
+    view.DropDownItems.Add("전체 화면", null, delegate { ToggleMaximize(); });
     var tools = new ToolStripMenuItem("도구"); Add(tools, "포트 새로고침", "refresh"); Add(tools, "로그 저장 시작 / 종료", "log");
     var help = new ToolStripMenuItem("도움말");
     help.DropDownItems.Add("업데이트 확인…", null, async delegate { await CheckUpdates(true); });
@@ -117,6 +159,9 @@ class NativeHost : Form {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
+          if (customFrame && message == "\"window-min\"") { WindowState = FormWindowState.Minimized; return; }
+          if (customFrame && message == "\"window-max\"") { ToggleMaximize(); return; }
+          if (customFrame && message == "\"window-close\"") { BeginInvoke(new Action(Close)); return; }
           if (message == "\"menu-hide\"" || message == "\"menu-show\"") { menu.Visible = message == "\"menu-show\""; return; }
           if (Encoding.UTF8.GetByteCount(message) > 4 * 1024 * 1024) {
             var text = message.StartsWith("\"", StringComparison.Ordinal) ? e.TryGetWebMessageAsString() : message;
@@ -136,6 +181,7 @@ class NativeHost : Form {
           menu.Enabled = true;
           if (String.IsNullOrEmpty(Environment.GetEnvironmentVariable("DALBEAR_TEST_DATA"))) { await Task.Delay(2000); if (!IsDisposed && !closing) await CheckUpdates(false); }
         };
+        await ConfigureFrame();
         web.CoreWebView2.Navigate(Origin + "index.html");
       } catch (Exception error) { fatal = true; AppTheme.ShowMessage(this, error.Message, "dalbearXterm 시작 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
     };

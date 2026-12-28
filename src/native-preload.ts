@@ -66,3 +66,6 @@ const api: Api = {
   onEvent: listener => { events.add(listener); return () => { events.delete(listener); }; }, onMenu: listener => { menus.add(listener); return () => { menus.delete(listener); }; }
 };
 Object.defineProperty(window, 'terminal', { value: Object.freeze(api), writable: false });
+for (const action of ['window-min','window-max','window-close']) {
+  document.getElementById(action)?.addEventListener('click', () => bridge.postMessage(action));
+}

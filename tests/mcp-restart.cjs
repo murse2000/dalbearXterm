@@ -56,12 +56,37 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
     await invoke('mcp-share', { title: '첫 앱', text: '교체 전' });
     assert.match((await read()).content[0].text, /교체 전/);
     const cycles = Number(process.env.DALBEAR_MCP_CYCLES ?? 0);
-    if (cycles) {
+    const duration = Number(process.env.DALBEAR_SOAK_MS ?? 0);
+    if (duration && (!Number.isSafeInteger(duration) || duration < 1000)) throw new Error('Invalid soak duration');
+    if (cycles || duration) {
       const sample = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile','-Command',
         'Get-Process -Id ' + app.pid + ',' + transport.pid + ' | Select-Object Name,Id,Handles,PrivateMemorySize64 | ConvertTo-Json -Compress'],
         { windowsHide: true, encoding: 'utf8' }));
       for (let i = 0; i < 50; i++) await read();
-      console.log('MCP warmup', sample());
+      const baseline = sample();
+      console.log('MCP warmup', baseline);
+      if (duration) {
+        const startTime = performance.now();
+        let next = 0, requests = 0;
+        do {
+          assert.match((await read()).content[0].text, /교체 전/);
+          const elapsed = performance.now() - startTime;
+          requests++;
+          if (elapsed >= next || elapsed >= duration) {
+            const stats = sample();
+            const state = await invoke('mcp-clients');
+            console.log(JSON.stringify({ at: new Date(), elapsed, requests, pending: state.pending, stats }));
+            assert.equal(state.pending, 0);
+            for (const row of stats) {
+              const initial = baseline.find(r => r.Id === row.Id);
+              assert.ok(initial && row.Handles <= initial.Handles + 100 && row.PrivateMemorySize64 <= initial.PrivateMemorySize64 + 64 * 1048576, 'MCP resource budget exceeded');
+            }
+            next = elapsed + 60000;
+          }
+          if (elapsed >= duration) break;
+          await delay(1000);
+        } while (true);
+      }
       for (let i = 1; i <= cycles; i++) {
         assert.match((await read()).content[0].text, /교체 전/);
         if (i % 500 === 0 || i === cycles) console.log('MCP requests', i, sample());

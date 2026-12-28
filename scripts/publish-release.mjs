@@ -1,3 +1,4 @@
+import { verifySignatures } from './signing.mjs';
 import { execFileSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -7,6 +8,7 @@ const tag = `v${version}`;
 if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== tag) throw new Error('태그와 package.json 버전이 다릅니다.');
 const repository = 'murse2000/dalbearXterm';
 const output = path.resolve('release/github');
+verifySignatures(version, output);
 const staging = path.resolve('release/github-staging');
 await mkdir(staging, { recursive: true });
 const upload = await mkdtemp(path.join(staging, `${version}-`));

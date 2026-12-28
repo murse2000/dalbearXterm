@@ -1,3 +1,4 @@
+import { RepeatGuard, TemporaryTabs, scrollbackLines } from './runtime-guards';
 import { runPowerShell } from './powershell';
 import { findNext, refreshSearchColors, buildSearchBar, recordHistory, browseHistory } from './terminal-controls';
 import { WorkspaceTabs, encodeResume, decodeResume, listPage } from './workspace-state';
@@ -22,6 +23,14 @@ import { encodeSend, displaySchema, highlightSchema, profileSchema, workspaceSch
 import { mountWorkbench, syncNativeMenu, popup, detach, ratios, resizePanes, updatePopups, notify } from './workbench';
 import { Job, Jobs } from './jobs';
 const jobs = new Jobs();
+const temporaryTabs = new TemporaryTabs();
+const repeatGuard = new RepeatGuard();
+let memoryBudget = Number(localStorage.getItem('terminal.budget'));
+if (![16,32,64,128].includes(memoryBudget)) memoryBudget = 32;
+let padding = Number(localStorage.getItem('terminal.padding') ?? 6);
+if (!Number.isInteger(padding) || padding < 0 || padding > 32) padding = 6;
+function applyPadding() { document.documentElement.style.setProperty('--terminal-padding', padding + 'px'); }
+applyPadding();
 declare global { interface Window { terminal: Api } }
 const api = window.terminal;
 const records = new Records();
@@ -116,9 +125,34 @@ async function loadCommands(): Promise<void> {
   renderCommandPaletteList();
   renderCommandLibraryList();
 }
+const paletteTools = [
+  ['new-local','로컬 PowerShell 열기'], ['new-ssh','SSH 연결'], ['new-serial','시리얼 연결'],
+  ['workspaces-open','작업 공간 관리'], ['open-display-settings','터미널 설정'],
+  ['tools-toggle','도구 모음 전환'], ['side-toggle','사이드바 전환'], ['zen','집중 모드 전환'],
+  ['ai-toggle','AI 패널 전환'], ['home-tab','시작 화면']
+];
 function renderCommandPaletteList(): void {
   const list = element('command-palette-list'); list.replaceChildren();
   const filter = value('command-palette-filter').toLowerCase();
+  if (filter.startsWith('>')) {
+    const query = filter.slice(1).trim();
+    const actions = paletteTools.filter(([id, title]) => element(id) && !element(id).hidden && title.toLowerCase().includes(query));
+    if (commandPaletteSelection >= actions.length) commandPaletteSelection = 0;
+    actions.forEach(([id, title], index) => {
+      const row = button(title, () => {
+        commandPaletteSelection = index;
+        list.querySelector('.selected')?.classList.remove('selected');
+        row.classList.add('selected');
+      });
+      row.dataset.commandId = '>' + id;
+      row.className = 'command-palette-row' + (index === commandPaletteSelection ? ' selected' : '');
+      row.role = 'option';
+      row.ondblclick = () => { void run(() => executeCommand('>' + id)); };
+      list.append(row);
+    });
+    if (!actions.length) list.textContent = '일치하는 앱 기능이 없습니다.';
+    return;
+  }
   const filtered = commands.filter(command => `${command.name} ${command.body}`.toLowerCase().includes(filter));
   if (!filtered.length) {
     const empty = document.createElement('div'); empty.className = 'profile-empty'; empty.textContent = commands.length ? '검색 결과가 없습니다.' : '저장된 명령이 없습니다. 라이브러리에서 추가하세요.'; list.append(empty);
@@ -150,9 +184,15 @@ function openCommandPalette(): void {
   input('command-palette-filter').focus();
 }
 async function executeCommand(commandId: string): Promise<void> {
+  if (commandId.startsWith('>') && paletteTools.some(([id]) => commandId === '>' + id)) {
+    element<HTMLDialogElement>('command-palette-dialog').close();
+    element(commandId.slice(1)).click();
+    return;
+  }
   const target = !homeSelected && activeId ? views.get(activeId) : undefined;
   if (!target || target.state !== 'connected') { toast('먼저 세션을 연결하세요.'); return; }
   const saved = commands.find(item => item.id === commandId);
+  keepTemporary(target.id);
   await api.runCommand(commandId, target.id);
   if (saved) recordHistory(target, saved.body);
   element<HTMLDialogElement>('command-palette-dialog').close();
@@ -299,6 +339,7 @@ function applyHighlightEditor(): void {
   renderHighlightList();
 }
 function openTerminalSettings(): void {
+  set('display-padding', padding); set('display-budget', memoryBudget);
   displayBeforeEdit = { ...display };
   displayDraft = { ...display };
   const activeRules = activeId ? views.get(activeId)?.projectHighlights : undefined;
@@ -319,6 +360,11 @@ async function saveTerminalSettings(): Promise<void> {
   catch { element('terminal-settings-error').textContent = '글꼴·글자 크기·줄 간격·스크롤백 값을 확인하세요.'; return; }
   element('terminal-settings-error').textContent = '';
   display = await api.setDisplay(next);
+  padding = Number(value('display-padding'));
+  memoryBudget = Number(value('display-budget'));
+  localStorage.setItem('terminal.budget', String(memoryBudget));
+  localStorage.setItem('terminal.padding', String(padding));
+  applyPadding();
   const project = activeId ? views.get(activeId)?.projectHighlights : undefined;
   if (project) {
     project.splice(0, project.length, ...highlightDraft);
@@ -476,13 +522,18 @@ async function submit(connectNow: boolean): Promise<void> {
 function fit(view: View): void {
   if (view.pane.hidden || !view.pane.clientWidth) return;
   view.fit.fit();
+  limitHistory(view);
   if (view.state === 'connected') void run(() => api.resize(view.id, view.term.cols, view.term.rows));
 }
 // 터미널 표시 설정과 키워드 하이라이트.
+function limitHistory(view: View) {
+  const lines = scrollbackLines(display.scrollback, view.term.cols, memoryBudget);
+  if (view.term.options.scrollback !== lines) view.term.options.scrollback = lines;
+}
 function terminalOptions(): ConstructorParameters<typeof Terminal>[0] {
   return {
     cursorBlink: display.cursorBlink, allowProposedApi: true, fontFamily: display.fontFamily,
-    fontSize: display.fontSize, lineHeight: display.lineHeight, scrollback: display.scrollback,
+    fontSize: display.fontSize, lineHeight: display.lineHeight, scrollback: scrollbackLines(display.scrollback, 80, memoryBudget),
     cursorStyle: display.cursorStyle, theme: { ...terminalThemes[theme] }
   };
 }
@@ -503,7 +554,7 @@ function applyDisplay(next: Display): void {
     view.term.options.lineHeight = display.lineHeight;
     view.term.options.cursorStyle = display.cursorStyle;
     view.term.options.cursorBlink = display.cursorBlink;
-    view.term.options.scrollback = display.scrollback;
+    limitHistory(view);
     fit(view);
     disposeAllHighlights(view);
     refreshHighlights(view, true);
@@ -755,6 +806,7 @@ async function pasteTerminal(view: View, pasted?: string): Promise<boolean> {
   if (/[\r\n]/.test(text) && !confirm('여러 줄을 터미널에 붙여넣을까요? 줄 끝 문자는 명령을 실행할 수 있습니다.')) return false;
   if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('터미널 연결이 변경되었습니다.');
   view.term.focus();
+  keepTemporary(view.id);
   view.term.paste(text);
   return true;
 }
@@ -817,7 +869,7 @@ async function reconnect(view: View): Promise<void> {
   if (view.profile.kind === 'local') await connect(view.profile, {});
   else showDialog(view.profile.kind, view.profile);
 }
-async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean): Promise<string> {
+async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean, owner?: {id: string; label: string}): Promise<string> {
   const protectedEnvironment = profile.kind === 'local' && profile.environment
     ? await api.sealEnvironment(profile.environment) : undefined;
   if (views.size === 0) sidebarExpanded(false);
@@ -892,10 +944,16 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
     const text = command.value;
     const bytes = (() => { try { return encodeSend(text, mode.value as 'text' | 'hex', eol.value); } catch (error) { toast((error as Error).message); return null; } })();
     if (!bytes?.length) return;
+    keepTemporary(view.id);
     sending = true; sendButton.disabled = true;
     void run(async () => { await send(view, bytes); recordHistory(view, text); command.value = ''; }).finally(() => { sending = false; sendButton.disabled = false; });
   });
-  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view); selectPane(id); term.open(host); view.observer.observe(wrap); fit(view);
+  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view);
+  if (owner) {
+    temporaryTabs.add(id, owner.id);
+    assignments.claim(owner.id, id, owner.label);
+  }
+  selectPane(id); term.open(host); view.observer.observe(wrap); fit(view);
   if (profile.kind === 'local') term.onWriteParsed(() => {
     const buffer = term.buffer.active;
     const line = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(true);
@@ -903,9 +961,11 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
     if (path && path !== view.cwd) { view.cwd = path; snapshot(); }
   });
   term.onScroll(() => scheduleHighlights(view));
-  term.onResize(() => scheduleHighlights(view));
+  term.onResize(() => { limitHistory(view); scheduleHighlights(view); });
   // 전송 순서를 유지하고 실패한 명령을 재연결 후 재전송하지 않는다.
   let writes: Promise<void> = Promise.resolve();
+  term.onKey(() => keepTemporary(id));
+  host.addEventListener('paste', () => keepTemporary(id), true);
   term.onData(data => { const bytes = profile.kind === 'serial' && data === '\r' ? encodeSend('', 'text', profile.eol) : new TextEncoder().encode(data); if (!bytes.length) return; writes = writes.then(() => send(view, bytes)).catch(error => toast((error as Error).message)); });
   bindTerminalClipboard(view, host);
   term.focus();
@@ -913,10 +973,17 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   finally { delete credentials.password; delete credentials.passphrase; }
   return id;
 }
+function keepTemporary(id: string) {
+  if (temporaryTabs.keep(id)) {
+    notify('직접 사용한 임시 탭을 유지합니다. 자동 종료하지 않습니다.');
+    snapshot();
+  }
+}
 async function closeView(id: string): Promise<void> {
   const view = views.get(id); if (!view) return;
   await api.disconnect(id);
   popup(id)?.close();
+  temporaryTabs.keep(id); repeatGuard.forget(id);
   views.delete(id); workspaceTabs.removeTab(id); view.filter.dispose();
   stopCapture(id);
   studio?.forget(id);
@@ -1000,10 +1067,10 @@ async function openWorkspaces(): Promise<void> {
 function workspaceProfile(view: View): Profile {
   return profileSchema.parse({ ...view.profile, name: view.label, ...(view.cwd ? { cwd: view.cwd } : {}) });
 }
-function currentWorkspace(name: string, id: string = crypto.randomUUID()) {
-  const tabs = [...views.values()];
+function currentWorkspace(name: string, id: string = crypto.randomUUID(), tabs = [...views.values()]) {
   const active = Math.max(0, tabs.findIndex(view => view.id === activeId));
-  const panes = splitPaneIds.map(id => tabs.findIndex(view => view.id === id));
+  const panes = splitPaneIds.map(id => tabs.findIndex(view => view.id === id)).filter(i => i >= 0);
+  if (!panes.includes(active)) panes.length = 0;
   const secondary = panes.find(index => index !== active) ?? -1;
   return workspaceSchema.parse({
     id, name, tabs: tabs.map(workspaceProfile), active,
@@ -1049,7 +1116,7 @@ async function restoreWorkspace(workspace: Workspace, active = () => true): Prom
       if (!active()) break;
       const target = JSON.stringify(profileSchema.parse(profile));
       const existing = [...views.values()].find(view => {
-        if (!connectionOpen(view) || restored.includes(view.id)) return false;
+        if (temporaryTabs.has(view.id) || !connectionOpen(view) || restored.includes(view.id)) return false;
         const candidate = workspaceProfile(view);
         // A workspace saved before the first PowerShell prompt has no directory constraint.
         if (profile.kind === 'local' && !profile.cwd && candidate.kind === 'local') delete candidate.cwd;
@@ -1225,6 +1292,10 @@ async function runCommands(view: View, request: AiRequest, background?: Job): Pr
     snapshot();
   }
 }
+function guardCommands(request: AiRequest, view: View, commands: string[]) {
+  try { repeatGuard.check(request.clientId ?? 'legacy', view.id, commands); }
+  catch (error) { notify(view.label + ' · AI 동일 명령 반복 차단'); throw error; }
+}
 async function executeAiAction(request: AiRequest, terminal?: View, savedProfile?: Profile): Promise<AiResult> {
   const { action, value } = request;
   function mark(view: View) {
@@ -1244,7 +1315,9 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       return 'AI 작업 탭을 선점했습니다.';
     case 'release_terminal':
       if (runningAiCommands.has(terminal!.id)) throw new Error('명령이 종료된 뒤 반환하세요.');
+      const disposable = temporaryTabs.has(terminal!.id);
       assignments.release(request.clientId!, terminal!.id);
+      if (disposable) { await closeView(terminal!.id); return 'AI 임시 탭과 하위 프로세스를 정리했습니다.'; }
       return 'AI 작업 탭을 반환했습니다.';
     case 'set_task_status': {
       const { task, progress } = JSON.parse(value);
@@ -1339,6 +1412,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
         return { message: '기존 작업', output: JSON.stringify(prior.status()) };
       }
       if (runningAiCommands.has(view.id)) throw new Error('이 탭에서 이미 명령을 실행 중입니다.');
+      guardCommands(request, view, [command]);
       mark(view);
       const item = new Job(request.clientId, view.id, command, requestKey);
       jobs.add(item);
@@ -1360,6 +1434,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       if (runningAiCommands.has(view.id) && !(action === 'send_key' && value === 'ctrl+c')) {
         throw new Error('이 탭에서 PowerShell 명령을 실행 중입니다.');
       }
+      if (action !== 'send_key' && view.profile.kind !== 'serial') guardCommands(request, view, value.split(/[\r\n]+/));
       if (action === 'run_command' || action === 'execute_batch') { mark(view); return runCommands(view, request); }
       const bytes = action === 'send_key' ? terminalKey(view, value) : encodeSend(value, action === 'send_hex' ? 'hex' : 'text', request.eol);
       if (!bytes.length) throw new Error('전송할 바이트가 없습니다.');
@@ -1493,6 +1568,7 @@ async function automate(request: AiRequest, view?: View): Promise<AiResult> {
     case 'run_ssh_command': case 'list_remote_files': case 'upload_file': case 'download_file': case 'compare_files': case 'sync_directory': {
       if (!view || view.profile.kind !== 'ssh' || view.state !== 'connected') throw new Error('연결된 SSH 탭을 지정하세요.');
       if (op === 'run_ssh_command') {
+        guardCommands(request, view, [a.command]);
         lastAi.set(view, request.clientLabel!);
         activateAiTab(view);
         const result = await api.ai!.sshExec(view.id, a.command, Math.min(remaining, a.timeoutMs ?? 30000)).catch(error => {
@@ -1517,18 +1593,37 @@ async function automate(request: AiRequest, view?: View): Promise<AiResult> {
   }
 }
 const resumeKey = 'dalbear.resume.v1';
+const resumeId = crypto.randomUUID();
+let lastSnapshot = '';
 let readyForSnapshot = false;
 input('auto-resume').checked = localStorage.getItem('resume.enabled') === 'true';
 function snapshot() {
   if (!readyForSnapshot || workspaceBusy || !input('auto-resume').checked) return;
   try {
-    if (views.size) localStorage.setItem(resumeKey, encodeResume(currentWorkspace('마지막 작업'), [...views.values()].map(v => v.protectedEnvironment)));
-    else localStorage.removeItem(resumeKey);
+    const persistent = [...views.values()].filter(view => !temporaryTabs.has(view.id));
+    if (!persistent.length) {
+      lastSnapshot = '';
+      localStorage.removeItem(resumeKey);
+      localStorage.removeItem(resumeKey + '.previous');
+      return;
+    }
+    const next = encodeResume(currentWorkspace('마지막 작업', resumeId, persistent), persistent.map(v => v.protectedEnvironment));
+    if (next === lastSnapshot) return;
+    if (lastSnapshot) {
+      try { localStorage.setItem(resumeKey + '.previous', lastSnapshot); }
+      catch { localStorage.removeItem(resumeKey + '.previous'); }
+    }
+    localStorage.setItem(resumeKey, next);
+    lastSnapshot = next;
   } catch { notify('작업 복구 정보를 저장하지 못했습니다.'); }
 }
 input('auto-resume').onchange = () => {
   localStorage.setItem('resume.enabled', String(input('auto-resume').checked));
-  if (!input('auto-resume').checked) localStorage.removeItem(resumeKey);
+  if (!input('auto-resume').checked) {
+    lastSnapshot = '';
+    localStorage.removeItem(resumeKey);
+    localStorage.removeItem(resumeKey + '.previous');
+  }
   else snapshot();
 };
 window.addEventListener('pagehide', snapshot);
@@ -1536,7 +1631,23 @@ element('workspace').addEventListener('change', snapshot);
 element('workspace').addEventListener('click', event => {
   if ((event.target as Element).closest('.log-filter, [aria-pressed]')) snapshot();
 });
+let processRows: import('./monitor').Snapshot['rows'] = [];
+const reaping = new Set<string>();
+function cleanupTemporary(state: import('./monitor').Clients) {
+  repeatGuard.prune();
+  if (state.recovering) return;
+  for (const id of views.keys()) {
+    const owner = assignments.owner(id);
+    if (owner) temporaryTabs.reassign(id, owner);
+  }
+  const online = new Set(state.clients.map(c => c.id));
+  for (const id of temporaryTabs.expired(online, id => runningAiCommands.has(id) || reaping.has(id))) {
+    reaping.add(id);
+    void run(() => closeView(id)).finally(() => reaping.delete(id));
+  }
+}
 function dashboard(state: import('./monitor').Clients) {
+  cleanupTemporary(state);
   const panel = element('job-dashboard');
   if (panel.matches(':active')) return;
   panel.replaceChildren();
@@ -1559,6 +1670,19 @@ function dashboard(state: import('./monitor').Clients) {
       const focus = button(title, () => { if (view) activateAiTab(view); });
       focus.disabled = !view;
       row.append(focus);
+      if (view) {
+        const resources = processRows.filter(p => p.tab === view.id);
+        const memory = resources.reduce((sum, p) => sum + (p.ram ?? 0), 0);
+        focus.append(document.createTextNode(' · ' + resources.length + '개 프로세스 · ' + Math.round(memory / 1048576) + ' MiB'));
+        if (temporaryTabs.has(view.id)) row.append(button('유지', () => keepTemporary(view.id), '임시 탭 자동 종료 해제'));
+      }
+      if (!pin && !aiPinnedTab && !current.length && client.id !== 'legacy') {
+        row.append(button('임시 탭', async () => {
+          if (assignments.get(client.id) || aiPinnedTab || element('ai-sharing').hidden) return;
+          if (!confirm('이 AI 전용 PowerShell을 엽니다. AI가 탭을 반환하면 즉시, 연결이 끊어지면 유휴 상태로 90초 후 탭과 하위 프로세스를 종료합니다. 직접 입력하거나 유지를 선택하면 자동 종료하지 않습니다.')) return;
+          await connect({ kind: 'local', id: crypto.randomUUID(), name: ('임시 · ' + client.label).slice(0,100) }, {}, false, client);
+        }));
+      }
       if (pin?.task) {
         const progress = document.createElement('progress');
         progress.max = 100; progress.value = pin.task.progress;
@@ -1602,7 +1726,10 @@ if (studio && api.ai) {
   }, 1000);
 }
 if (api.ai) records.mount();
-if (api.ai) mountMonitor(api.ai, assignments, () => new Map([...views.values()].map(v => [v.id, v.label])), () => aiPinnedTab?.id, rows => studio?.samples(rows), dashboard);
+if (api.ai) mountMonitor(api.ai, assignments, () => new Map([...views.values()].map(v => [v.id, v.label])), () => aiPinnedTab?.id, rows => {
+  processRows = rows.map(sample => sample.row);
+  studio?.samples(rows);
+}, dashboard, id => temporaryTabs.has(id));
 if (api.ai) mountAiPanel(api.ai, () => {
   const candidates = [...views.values()].filter(view => !view.pane.hidden && view.term.hasSelection());
   const view = candidates.find(view => view.id === activeId) ?? candidates[0];
@@ -1651,7 +1778,13 @@ if (api.ai) mountAiPanel(api.ai, () => {
   } };
 }, ({ enabled, shareAllOutput: shareAll }) => {
   shareAllOutput = shareAll;
-  if (!enabled) { element('job-dashboard').replaceChildren(); jobs.items = []; assignments.clear(); studio?.reset(); }
+  if (!enabled) {
+    element('job-dashboard').replaceChildren();
+    jobs.items = []; repeatGuard.clear();
+    // Preserve temporary reservations until the grace period expires or the owner returns.
+    for (const [id, pin] of assignments.offline([])) if (!temporaryTabs.has(pin.id)) assignments.set(id, '');
+    studio?.reset();
+  }
   if (!enabled) for (const view of views.values()) view.shareOutput = false;
   for (const view of views.values()) {
     if (!shareAll && !view.shareOutput) { stopCapture(view.id); studio?.forget(view.id); }
@@ -1946,10 +2079,14 @@ void run(async () => {
   const [currentTheme, appearance, currentDisplay, currentHighlights] = await Promise.all([api.theme(), api.homeAppearance(), api.display(), api.highlights()]);
   applyTheme(currentTheme); applyHomeAppearance(appearance); display = currentDisplay; highlights = currentHighlights;
   profiles = await api.profiles(); renderProfiles(); await refreshPorts(); renderWorkspace(); void loadCommands();
-  const saved = localStorage.getItem(resumeKey);
+  const backup = localStorage.getItem(resumeKey + '.previous');
+  const saved = localStorage.getItem(resumeKey) || backup;
   if (saved && input('auto-resume').checked && !views.size) {
     try {
-      const resume = await decodeResume(saved, api);
+      const resume = await decodeResume(saved, api).catch(async error => {
+        if (!backup || saved === backup || !confirm('마지막 복구 정보를 읽지 못했습니다. 직전 작업 배치를 복원할까요?')) throw error;
+        return decodeResume(backup, api);
+      });
       if (!views.size && input('auto-resume').checked) await restoreWorkspace(resume);
     }
     catch { toast('저장된 작업 공간을 복원하지 못했습니다. 설정과 사용자 계정을 확인하세요.'); return; }

@@ -49,8 +49,16 @@ async function openApp(settings) {
     assert.equal(await page.locator('.app-header').isVisible(), false);
     const height = await page.evaluate(() => innerHeight);
     assert.equal(await page.locator('.workspace-bar').evaluate(node => node.offsetHeight), 30);
+    await page.locator('#window-max').waitFor();
+    const startWidth = await page.evaluate(() => innerWidth);
+    await page.locator('#window-max').click();
+    await page.waitForFunction(w => innerWidth !== w, startWidth, { timeout: 5000 });
+    await page.locator('#window-max').click();
+    await page.waitForFunction(w => innerWidth === w, startWidth, { timeout: 5000 });
     await page.screenshot({ path: path.join(root, 'minimal-home.png') });
-    await page.locator('#side-toggle').click();
+    await page.locator('#empty-palette').click();
+    await page.locator('#command-palette-filter').fill('>사이드바');
+    await page.locator('#command-palette-filter').press('Enter');
     assert.ok(await page.locator('#profiles').isVisible());
     await page.locator('#side-toggle').click();
     await page.locator('#tools-toggle').click();
@@ -71,6 +79,8 @@ async function openApp(settings) {
     await page.waitForSelector('#terminal-settings-dialog[open]');
     await page.waitForFunction(() => document.getElementById('display-size').value !== '');
     await page.locator('#display-size').fill('20');
+    await page.locator('#display-padding').fill('9');
+    await page.locator('#display-budget').selectOption('16');
     await page.locator('#highlight-pattern').fill('ERROR');
     await page.locator('#highlight-color').fill('#ff6b6b');
     await page.locator('#highlight-apply').click();
@@ -98,6 +108,8 @@ async function openApp(settings) {
     const restartedErrors = []; restarted.on('pageerror', error => restartedErrors.push(error.message));
     await restarted.waitForSelector('.home-brand');
     assert.equal(await restarted.evaluate(() => window.terminal.display().then(display => display.fontSize)), 20);
+    assert.equal(await restarted.evaluate(() => localStorage.getItem('terminal.budget')), '16');
+    assert.equal(await restarted.evaluate(() => document.documentElement.style.getPropertyValue('--terminal-padding')), '9px');
     const stored = await restarted.evaluate(() => window.terminal.highlights());
     assert.equal(stored.length, 1);
     assert.equal(stored[0].pattern, 'ERROR');
@@ -111,6 +123,10 @@ async function openApp(settings) {
     assert.deepEqual(restartedErrors, []);
     assert.equal(await restarted.locator('.session-toolbar').isVisible(), false);
     await restarted.screenshot({ path: path.join(root, 'minimal-terminal.png') });
+    await restarted.locator('#ai-toggle').click();
+    await restarted.locator('#ai-autohide').check();
+    await restarted.locator('.terminal-wrap').click();
+    await restarted.locator('#ai-panel').waitFor({state:'hidden', timeout:3000});
     await restarted.keyboard.press('F11');
     await restarted.locator('.workspace-bar').waitFor({ state: 'hidden' });
     await restarted.keyboard.press('Escape');

@@ -1,7 +1,7 @@
 export interface Rules { text: string; hex: string; idle: number; cpu: number; ram: number }
 export const defaults: Rules = { text: '', hex: '', idle: 0, cpu: 90, ram: 2048 };
 type Line = { id: number; text: string; count: number; clipped: boolean };
-type Alert = { id: number; at: number; kind: string; line: string; before: string[]; after: string[] };
+type Alert = { count: number; id: number; at: number; kind: string; line: string; before: string[]; after: string[] };
 export function diagnostic(text: string) {
   const match = /^(.+?)(?::(\d+)(?::\d+)?|\((\d+)(?:,\d+)?\))\s*:\s*((?:fatal )?error|warning)\b(.*)$/i.exec(text);
   if (match) return { file: match[1], line: Number(match[2] ?? match[3]), severity: match[4], message: match[5].trim() };
@@ -36,7 +36,15 @@ export class Stream {
   private silent = false;
   constructor(private notify: (kind: string) => void) {}
   alert(kind: string, line: string) {
-    this.alerts.push({ id: ++this.sequence, at: Date.now(), kind, line: line.slice(0, 240),
+    const previous = this.alerts.at(-1);
+    if (previous && previous.id > this.commandStart && previous.kind === kind && previous.line === line.slice(0, 240) && Date.now() - previous.at < 30000) {
+      previous.count++;
+      previous.id = ++this.sequence;
+      previous.at = Date.now();
+      if (previous.count === 3 || previous.count % 100 === 0) this.notify(kind + ' ×' + previous.count);
+      return;
+    }
+    this.alerts.push({ count: 1, id: ++this.sequence, at: Date.now(), kind, line: line.slice(0, 240),
       before: this.lines.slice(-2).map(l => l.text.slice(0, 120)), after: [] });
     if (this.alerts.length > 48) this.alerts.shift();
     this.notify(kind);
@@ -83,7 +91,10 @@ export class Stream {
       const clipped = full.length > text.length;
       for (let i = this.alerts.length - 1; i >= 0 && this.alerts[i].after.length < 2; i--) this.alerts[i].after.push(text.slice(0, 120));
       const prev = this.lines.at(-1);
-      if (!clipped && !prev?.clipped && prev?.text === text && prev.id > this.commandStart) { prev.count++; prev.id = ++this.sequence; continue; }
+      if (!clipped && !prev?.clipped && prev?.text === text && prev.id > this.commandStart) { prev.count++; prev.id = ++this.sequence;
+        if (rule) this.alert(rule[1], excerpt(full, position, 240));
+        else if (custom >= 0) this.alert('문자열 일치', excerpt(full, custom, 240));
+        continue; }
       if (rule) this.alert(rule[1], excerpt(full, position, 240));
       if (custom >= 0) this.alert('문자열 일치', excerpt(full, custom, 240));
       this.lines.push({ id: ++this.sequence, text, count: 1, clipped });
@@ -108,6 +119,6 @@ export class Stream {
     return { cursor: this.sequence, lines, partial: this.fragment.slice(-256),
       truncated: this.fragment.length > 256 || fresh.some(line => line.clipped) || fresh.length > lines.length || (this.lines.length === 200 && after < this.lines[0].id),
       diagnostics: lines.map(diagnostic).filter(Boolean).slice(-3), events: this.alerts.filter(e => e.id > after).slice(-2),
-      estimatedLineTokens: Math.ceil(size / 4), estimatedSavedTokens: Math.floor((original - size) / 4) };
+      estimatedLineTokens: Math.ceil(size / 4), estimatedSavedTokens: Math.max(0, Math.floor((original - size) / 4)) };
   }
 }

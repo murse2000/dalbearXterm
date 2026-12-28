@@ -60,7 +60,12 @@
         <button id="pop-terminal" title="현재 터미널을 새 창으로 분리" aria-label="터미널 팝아웃">↗</button>
         <button id="zen" title="집중 모드 · F11" aria-label="집중 모드"><svg viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></svg></button><div class="status-bar"><span id="status">연결할 장비를 선택하세요.</span><span id="session-count">활성 연결 0</span></div>
         <button id="notifications" popovertarget="notice-center" title="알림" aria-label="알림"><svg viewBox="0 0 24 24"><path d="M5 11a7 7 0 0 1 14 0v3l2 3H3l2-3zM10 20q2 2 4 0"/></svg></button>
-        <button id="ai-toggle" type="button" aria-controls="ai-panel" aria-expanded="false" title="AI 작업 영역" hidden>AI</button></nav>
+        <button id="ai-toggle" type="button" aria-controls="ai-panel" aria-expanded="false" title="AI 작업 영역" hidden>AI</button>
+        <div class="window-actions">
+          <button id="window-min" aria-label="최소화" title="최소화">&#xE921;</button>
+          <button id="window-max" aria-label="최대화 또는 복원" title="최대화 또는 복원">&#xE922;</button>
+          <button id="window-close" aria-label="창 닫기" title="창 닫기">&#xE8BB;</button>
+        </div></nav>
       <div class="work-area"><div class="work-surface">
       <section id="empty" class="empty-state">
         <button id="customize-home" class="home-customize" type="button" disabled>홈 꾸미기</button>
@@ -119,6 +124,7 @@
           </section>
           <div id="ai-feedback" role="status"></div>
         </details>
+        <label class="check"><input type="checkbox" id="ai-autohide">터미널 클릭 시 AI 패널 숨기기</label>
         <details id="ai-monitor">
           <summary id="monitor-summary">AI 세션 · 프로세스</summary>
           <div id="monitor-clients"></div>
@@ -247,7 +253,7 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="command-palette-dialog" aria-labelledby="command-palette-title">
     <div class="dialog-heading"><div><span class="eyebrow">빠른 실행</span><h2 id="command-palette-title">명령 팔레트</h2></div><button id="command-palette-close" type="button" class="icon-button" aria-label="명령 팔레트 닫기">×</button></div>
-    <input id="command-palette-filter" type="search" placeholder="저장된 명령 검색" aria-label="명령 검색">
+    <input id="command-palette-filter" type="search" placeholder="저장된 명령 검색 · &gt; 앱 기능" aria-label="명령 검색">
     <div id="command-palette-list" class="command-palette-list" role="listbox" aria-label="저장된 명령"></div>
     <p class="form-note">Enter로 현재 활성 세션에 전송합니다. 명령 추가·편집·삭제는 ‘명령 라이브러리 관리’를 여세요.</p>
     <div class="dialog-footer"><button id="command-palette-manage" type="button">명령 라이브러리 관리</button><button id="command-palette-cancel" type="button">닫기</button></div>
@@ -287,6 +293,8 @@
         <label for="display-line-height">줄 간격 (1.0–2.0)
           <input id="display-line-height" type="number" min="1" max="2" step="0.05">
         </label>
+        <label>터미널 여백 (0–32px)<input id="display-padding" type="number" min="0" max="32" step="1" required></label>
+        <label>탭별 스크롤백 예산<select id="display-budget"><option value="16">16 MiB</option><option value="32">32 MiB</option><option value="64">64 MiB</option><option value="128">128 MiB</option></select></label>
         <label for="display-cursor">커서 모양
           <select id="display-cursor"><option value="block">블록</option><option value="underline">밑줄</option><option value="bar">막대</option></select>
         </label>

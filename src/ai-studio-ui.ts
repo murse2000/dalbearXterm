@@ -96,7 +96,7 @@ export function mountStudio(api: AiApi, studio: Studio, active: () => string | u
     select.value = value;
     const recent = [...studio.streams].flatMap(([id,s]) => s.latest().map(e => ({ ...e, id }))).sort((a,b) => b.at - a.at).slice(0, 6);
     get('badge').textContent = flows.reports[0]?.status === 'running' ? '실행 중' : recent[0]?.kind ?? '';
-    get('events').textContent = recent.map(e => new Date(e.at).toLocaleTimeString() + ' ' + e.id.slice(0, 6) + ' ' + e.kind + ' ' + e.line).join('\n');
+    get('events').textContent = recent.map(e => new Date(e.at).toLocaleTimeString() + ' ' + e.id.slice(0, 6) + ' ' + e.kind + (e.count > 1 ? ' ×' + e.count : '') + ' ' + e.line).join('\n');
     get('reports').textContent = flows.reports.map(r => r.name + ' · ' + labels[r.status] + ' ' + r.results.length + '/' + r.total + '\n' + new Date(r.started).toLocaleString()
       + '\n' + r.results.map(s => s.tool + ' ' + labels[s.status] + ' ' + s.ms + 'ms' + (s.attempts > 1 ? ' ×' + s.attempts : '') + (s.exitCode == null ? '' : ' 코드 ' + s.exitCode)).join('\n')).join('\n\n');
   }
