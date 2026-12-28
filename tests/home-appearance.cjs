@@ -21,7 +21,7 @@ async function configureHome(page, run, screenshots) {
   await page.screenshot({ path: path.join(screenshots, 'home-customize-preview.png') }); await save(page); await fs.unlink(source);
   await assertRestoredHome(page);
   assert.equal(await page.locator('.sidebar').evaluate(node => getComputedStyle(node).backgroundColor), sidebar);
-  assert.ok((await page.locator('.brand-mark').getAttribute('src')).endsWith('icon.svg'));
+  assert.ok((await page.locator('link[rel=icon]').getAttribute('href')).endsWith('icon.svg'));
   await page.screenshot({ path: path.join(screenshots, 'home-customized.png') });
 }
 async function assertRestoredHome(page) {
@@ -54,6 +54,6 @@ async function checkEditingAndReset(page) {
   await page.locator('#home-background-default').click(); await page.locator('#home-logo-default').click(); await save(page);
   assert.deepEqual(await page.evaluate(() => window.terminal.homeAppearance()), { background: null, logoDataUrl: null });
   assert.equal(await page.locator('#home-logo').getAttribute('src'), 'icon.svg');
-  assert.equal(await page.locator('#empty').evaluate(node => getComputedStyle(node).backgroundColor), await page.locator('.sidebar').evaluate(node => getComputedStyle(node).backgroundColor));
+  assert.equal(await page.locator('#empty').evaluate(node => getComputedStyle(node).backgroundColor), await page.locator('#home-preview').evaluate(node => getComputedStyle(node).backgroundColor));
 }
 module.exports = { configureHome, assertRestoredHome, checkEditingAndReset };

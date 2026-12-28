@@ -76,13 +76,17 @@ export class Connections extends EventEmitter {
           const pty = require('node-pty') as typeof import('node-pty');
           const shell = process.platform === 'win32' ? 'powershell.exe' : (process.env.SHELL || '/bin/sh');
           const args = process.platform === 'win32' ? ['-NoLogo'] : [];
-          let env = process.env;
+          let env = { ...process.env };
+          for (const line of profile.environment?.split('\n') ?? []) {
+            const i = line.indexOf('=');
+            env[line.slice(0, i)] = line.slice(i + 1);
+          }
           if (profile.startupScript) {
             if (process.platform !== 'win32' || !statSync(profile.startupScript, { throwIfNoEntry: false })?.isFile()) throw new Error('PowerShell 시작 스크립트 파일을 찾을 수 없습니다.');
             env = { ...env, DALBEAR_XTERM_STARTUP_SCRIPT: profile.startupScript };
             args.push('-NoProfile', '-NoExit', '-Command', '$dalbearScript = $env:DALBEAR_XTERM_STARTUP_SCRIPT; Remove-Item Env:DALBEAR_XTERM_STARTUP_SCRIPT; . $dalbearScript');
           }
-          entry.pty = pty.spawn(shell, args, { cols, rows, name: 'xterm-256color', cwd: process.env.USERPROFILE || process.env.HOME || process.cwd(), env });
+          entry.pty = pty.spawn(shell, args, { cols, rows, name: 'xterm-256color', cwd: profile.cwd || process.env.USERPROFILE || process.env.HOME || process.cwd(), env });
           entry.ptyInput = new StringDecoder('utf8');
           entry.pty.onData(data => this.output(entry, Buffer.from(data, 'utf8')));
           entry.pty.onExit(({ exitCode }) => { entry.pty = undefined; entry.finish?.(exitCode ? new Error(`로컬 셸 종료 코드: ${exitCode}`) : undefined); });

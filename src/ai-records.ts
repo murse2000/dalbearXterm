@@ -6,7 +6,7 @@ interface Item {
 }
 interface Checkpoint { name: string; time: string; note: string; tabs: string[]; lastRecordId?: string }
 const key = 'dalbear.ai.records.v1';
-const clean = (text: string) => /password|passphrase|secret|token|api[_-]?key|authorization:|private key|비밀번호|암호|(?:https?|ssh):\/\/[^/\s]+@/i.test(text)
+const clean = (text: string) => /password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization\s*:|bearer\s+\S|cookie\s*:|private key|비밀번호|암호|(?:pwd|credential|auth|connectionstring)\s*[:=]|(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:https?|ssh):\/\/[^/\s]+@/i.test(text)
   ? '[민감 정보 생략]' : text;
 
 export class Records {
@@ -20,7 +20,13 @@ export class Records {
       try {
         const data = JSON.parse(stored);
         if (Array.isArray(data.entries) && Array.isArray(data.points)) {
-          this.entries = data.entries; this.points = data.points; this.persist = checkbox.checked = true;
+          this.entries = data.entries.map((item: Item) => {
+            const command = clean(item.command);
+            return { ...item, command, output: command === item.command ? clean(item.output) : '[민감 정보 생략]' };
+          });
+          this.points = data.points.map((p: Checkpoint) => ({ ...p, name: clean(p.name), note: clean(p.note), tabs: p.tabs.map(clean) }));
+          this.persist = checkbox.checked = true;
+          this.save();
         }
       } catch { localStorage.removeItem(key); }
     }

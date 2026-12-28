@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs/promises');
 const os = require('node:os');
@@ -18,7 +18,7 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
   async function start() {
     await fs.mkdir(current);
     const exe = path.join(current, 'dalbear-backend.exe');
-    await fs.copyFile('release/native-win-x64/dalbear-backend.exe', exe);
+    await fs.copyFile(process.env.DALBEAR_NATIVE_EXE ? path.join(path.dirname(process.env.DALBEAR_NATIVE_EXE), 'dalbear-backend.exe') : 'release/native-win-x64/dalbear-backend.exe', exe);
     app = spawn(exe, [], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'inherit'] });
     exited = once(app, 'exit');
     replies = createInterface({ input: app.stdout })[Symbol.asyncIterator]();
@@ -50,10 +50,24 @@ const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio
   try {
     const { command } = await start();
     assert.equal(command, path.join(env.DALBEAR_TEST_DATA, 'mcp', 'dalbear-mcp.exe'));
-    await client.connect(new StdioClientTransport({ command, args: ['--mcp'], env }));
+    const transport = new StdioClientTransport({ command, args: ['--mcp'], env });
+    await client.connect(transport);
     const id = await registered();
     await invoke('mcp-share', { title: '첫 앱', text: '교체 전' });
     assert.match((await read()).content[0].text, /교체 전/);
+    const cycles = Number(process.env.DALBEAR_MCP_CYCLES ?? 0);
+    if (cycles) {
+      const sample = () => JSON.parse(execFileSync('powershell.exe', ['-NoProfile','-Command',
+        'Get-Process -Id ' + app.pid + ',' + transport.pid + ' | Select-Object Name,Id,Handles,PrivateMemorySize64 | ConvertTo-Json -Compress'],
+        { windowsHide: true, encoding: 'utf8' }));
+      for (let i = 0; i < 50; i++) await read();
+      console.log('MCP warmup', sample());
+      for (let i = 1; i <= cycles; i++) {
+        assert.match((await read()).content[0].text, /교체 전/);
+        if (i % 500 === 0 || i === cycles) console.log('MCP requests', i, sample());
+      }
+      assert.equal((await invoke('mcp-clients')).pending, 0);
+    }
     await stop();
     // Windows에서 프로세스 종료 직후 실행 파일 잠금이 풀릴 때까지 기다린다.
     await fs.rm(current, { recursive: true, maxRetries: 5 });

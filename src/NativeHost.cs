@@ -18,8 +18,8 @@ using Microsoft.Web.WebView2.WinForms;
 class NativeHost : Form {
   const string Origin = "https://app.dalbear.invalid/";
   readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
-  readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 };
-  readonly MenuStrip menu = new MenuStrip();
+  readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+  readonly MenuStrip menu = new MenuStrip { Visible = false };
   readonly ToolStripMenuItem lightTheme = new ToolStripMenuItem("일반") { Checked = true };
   readonly ToolStripMenuItem darkTheme = new ToolStripMenuItem("다크");
   readonly string root = AppDomain.CurrentDomain.BaseDirectory;
@@ -117,8 +117,15 @@ class NativeHost : Form {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
-          if (message == "\"zen-on\"" || message == "\"zen-off\"") { menu.Visible = message == "\"zen-off\""; return; }
-          if (message.Length > 1024 * 1024) return;
+          if (message == "\"menu-hide\"" || message == "\"menu-show\"") { menu.Visible = message == "\"menu-show\""; return; }
+          if (Encoding.UTF8.GetByteCount(message) > 4 * 1024 * 1024) {
+            var text = message.StartsWith("\"", StringComparison.Ordinal) ? e.TryGetWebMessageAsString() : message;
+            var request = json.Deserialize<Dictionary<string, object>>(text);
+            object rid;
+            if (request.TryGetValue("requestId", out rid))
+              web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = rid, ok = false, error = "요청이 4 MiB를 초과했습니다." }));
+            return;
+          }
           if (message.StartsWith("\"", StringComparison.Ordinal)) {
             var clipboardRequest = e.TryGetWebMessageAsString();
             // WebView2 콜백이 끝난 뒤 UI 스레드에서 Windows 클립보드에 접근한다.

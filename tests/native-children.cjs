@@ -2,7 +2,7 @@ const { spawn } = require('node:child_process');
 const { createInterface } = require('node:readline');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
-const root = path.resolve('release/native-win-x64');
+const root = process.env.DALBEAR_NATIVE_EXE ? path.dirname(process.env.DALBEAR_NATIVE_EXE) : path.resolve('release/native-win-x64');
 const child = spawn(path.join(root, 'dalbear-backend.exe'), [], { cwd: root, env: { ...process.env, DALBEAR_TEST_DATA: path.resolve('test-results/native-children') }, stdio: ['pipe', 'pipe', 'inherit'] });
 let sequence = 0; const pending = new Map();
 function invoke(action, body) { return new Promise((resolve, reject) => { const requestId = ++sequence; pending.set(requestId, { resolve, reject }); child.stdin.write(JSON.stringify({ kind: 'invoke', requestId, action, body }) + '\n'); }); }
@@ -48,6 +48,14 @@ function alive(pid) {
     for (let i = 0; i < 30 && alive(tab.pid); i++) await delay(100);
     assert.ok(!alive(tab.pid), 'Child still running after disconnect: ' + tab.pid);
   }
+  const cycles = Number(process.env.DALBEAR_CHILD_CYCLES ?? 0);
+  for (let i = 0; i < cycles; i++) {
+    const tab = await openTab(dir);
+    await invoke('disconnect', { id: tab.id });
+    for (let j = 0; j < 30 && alive(tab.pid); j++) await delay(100);
+    assert.ok(!alive(tab.pid), 'Child remained after cycle ' + i);
+  }
+  console.log('Extra child cleanup cycles passed:', cycles);
   await invoke('shutdown');
   child.stdin.end();
   console.log('Both tab children exited independently');

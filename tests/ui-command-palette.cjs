@@ -44,6 +44,7 @@ async function layoutMetrics(page) {
   const errors = [];
   try {
     const page = await application.firstWindow();
+    if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForSelector('#empty:not([hidden])');
     // 시작 화면의 '명령 팔레트' 버튼이 보이고 클릭으로 연다.

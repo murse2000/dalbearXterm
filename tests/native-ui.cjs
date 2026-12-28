@@ -57,6 +57,7 @@ async function freePort() {
         await page.waitForSelector('.home-brand', { state: index === 1 ? 'attached' : 'visible' });
         await page.waitForFunction(() => document.querySelector('#profiles .profile-empty'));
         await page.waitForFunction(() => document.querySelector('#ports .port, #ports .profile-empty'));
+        if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
         report.startupMs.push(performance.now() - started);
         console.log(JSON.stringify({ launch: index + 1, startupMs: report.startupMs.at(-1) }));
         if (index === 0) await configureHome(page, run, root); else await assertRestoredHome(page);
@@ -226,7 +227,11 @@ async function freePort() {
         assert.equal(await page.evaluate(() => typeof require), 'undefined'); assert.equal(await page.evaluate(() => typeof process), 'undefined');
         await page.screenshot({ path: path.join(root, '01-workspace.png') });
         await page.locator('#new-serial').click(); await page.locator('#session-name').fill('네이티브 시리얼 저장');
-        if (await page.locator('#serial-port option[value="COM3"]').count()) await page.locator('#serial-port').selectOption('COM3');
+        // This checks profile storage only, without opening a physical port.
+        await page.locator('#serial-port').evaluate(select => {
+          if (!select.querySelector('option[value="COM3"]')) select.add(new Option('COM3 (test)', 'COM3'));
+        });
+        await page.locator('#serial-port').selectOption('COM3');
         await page.locator('#save-only').click();
         await page.waitForSelector('#connection-dialog:not([open])', { state: 'attached' });
         assert.ok((await page.evaluate(() => window.terminal.profiles())).some(profile => profile.name === '네이티브 시리얼 저장'));
@@ -277,7 +282,7 @@ async function freePort() {
           assert.ok(await page.evaluate(theme => {
             const terminals = [...document.querySelectorAll('.xterm')];
             const foreground = theme === 'dark' ? 'rgb(220, 229, 239)' : 'rgb(222, 222, 222)';
-            const background = theme === 'dark' ? 'rgb(17, 21, 28)' : 'rgb(0, 0, 0)';
+            const background = theme === 'dark' ? 'rgb(17, 21, 28)' : 'rgb(25, 26, 28)';
             return terminals.every((terminal, index) => terminal === window.__themeTerminals[index] && getComputedStyle(terminal.querySelector('.xterm-rows')).color === foreground)
               && [...document.querySelectorAll('.terminal-wrap, .hex-view')].every(node => getComputedStyle(node).backgroundColor === background)
               && document.querySelector('#session-count').textContent.includes('2')
@@ -356,6 +361,8 @@ async function freePort() {
         await plain.locator('.sendbar button').click();
         await plain.locator('.xterm-rows').getByText('DALBEAR_PLAIN_PROFILE_OK', { exact: true }).waitFor();
         const stored = await fs.readFile(path.join(settings, 'settings.json'), 'utf8'); assert.ok(!stored.includes('test-fixture-password'));
+        assert.ok(!stored.includes('DX_BOARD=esp32'));
+        assert.ok(JSON.parse(stored).profiles.some(profile => profile.protectedEnvironment));
         assert.equal(JSON.parse(stored).profiles.find(profile => profile.name === '로컬 시작 스크립트 검증').startupScript, startupScript);
         assert.deepEqual(errors, []);
         report.checks = ['화면·포트 준비', '렌더러 격리', '세션 저장', 'SSH 송수신', 'SFTP 목록', 'HEX 이력', '로컬 PowerShell', '분할 화면', '패널·송신줄 접기', '작은 창 도구 배치', '시리얼 신호 접기·오류 표시', '2MiB 연속 출력', '비밀번호 미저장'];

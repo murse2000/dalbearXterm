@@ -44,6 +44,18 @@ const { createFixture } = require('./fixture.cjs');
     });
   }
   try {
+    // Exercise the actual UTF-8 transport, including an explicit error above the cap.
+    const large = { id: randomUUID(), name: '큰 작업 공간', active: 0, secondary: null,
+      tabs: Array.from({length: 50}, () => ({id: randomUUID(), name:'로컬', kind:'local',
+        environment: 'TEST=' + '가'.repeat(4080), cwd: 'C:/' + '나'.repeat(4080)})) };
+    assert.ok(Buffer.byteLength(JSON.stringify(large)) > 1024 * 1024);
+    const layouts = await invoke('workspace-save', large);
+    assert.equal(layouts[0].tabs[0].environment, large.tabs[0].environment);
+    const json = await fs.readFile(path.join(run,'settings','settings.json'),'utf8');
+    assert.ok(json.includes('protectedEnvironment') && !json.includes('TEST='));
+    await invoke('workspace-delete', { id: large.id });
+    await assert.rejects(invoke('workspace-save', { ...large, name: 'x'.repeat(4 * 1024 * 1024) }), /4 MiB/);
+    assert.deepEqual(await invoke('workspaces'), []);
     const id = randomUUID();
     const profile = { id, name:'개인키 검증', kind:'ssh', host:'127.0.0.1', port:fixture.port, username:'tester', auth:'key', privateKeyPath };
     await assert.rejects(invoke('connect', { id:randomUUID(), profile, credentials:{ passphrase:'incorrect' }, cols:80, rows:24 }));

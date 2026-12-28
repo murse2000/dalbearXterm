@@ -97,21 +97,27 @@ export async function processQuery(api: AiApi, action: string, args: { tabId?: s
       await new Promise(resolve => setTimeout(resolve, Math.min(500, end - performance.now())));
       if (!active()) throw new Error('감시가 중단되었습니다.');
       const current = (await read()).filter(r => !args.pid || r.pid === args.pid);
-      const exited = first.filter(r => !current.some(n => n.pid === r.pid && n.start === r.start));
-      const created = current.filter(r => !first.some(n => n.pid === r.pid && n.start === r.start));
+      const before = new Map(first.map(r => [r.pid, r.start]));
+      const after = new Map(current.map(r => [r.pid, r.start]));
+      const exited = first.filter(r => after.get(r.pid) !== r.start);
+      const created = current.filter(r => before.get(r.pid) !== r.start);
       if (exited.length || created.length) return { exited: exited.map(r => r.pid), created: created.map(r => r.pid) };
     }
     return { timedOut: true };
   }
-  if (args.pid !== undefined) {
-    const ids = new Set([args.pid]);
-    if (action === 'get_process_tree') {
-      let previous;
-      do {
-        previous = ids.size;
-        for (const row of rows) if (!row.orphan && ids.has(row.parent)) ids.add(row.pid);
-      } while (previous !== ids.size);
+  const children = new Map<number, number[]>();
+  if (action === 'get_process_tree') {
+    for (const row of rows) {
+      if (row.orphan) continue;
+      const list = children.get(row.parent);
+      if (list) list.push(row.pid);
+      else children.set(row.parent, [row.pid]);
     }
+  }
+  if (args.pid !== undefined) {
+    // Set iteration visits newly discovered descendants and suppresses cycles.
+    const ids = new Set([args.pid]);
+    for (const parent of ids) for (const child of children.get(parent) ?? []) ids.add(child);
     rows = rows.filter(row => ids.has(row.pid));
   }
   const samples = new Map(recent.map(item => [item.row.pid, item]));
@@ -121,7 +127,7 @@ export async function processQuery(api: AiApi, action: string, args: { tabId?: s
     if (action === 'get_resource_alerts' && !sample?.warnings.length) return null;
     if (action === 'detect_orphans' && (!r.orphan || !sample?.warnings.some(w => w.startsWith('부모')))) return null;
     const base = { pid: r.pid, parentPid: r.parent, name: r.name, tabId: r.tab };
-    if (action === 'get_process_tree') return { ...base, children: rows.filter(c => !c.orphan && c.parent === r.pid).map(c => c.pid) };
+    if (action === 'get_process_tree') return { ...base, children: children.get(r.pid) ?? [] };
     if (action === 'list_processes') return base;
     return { ...base, cpuPercent: sample && sample.cpu !== '–' ? Number(sample.cpu) : null, cpuMs: r.cpu,
       memoryBytes: r.ram, handles: r.handles, threads: r.threads, warnings: sample?.warnings ?? [] };

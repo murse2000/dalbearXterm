@@ -16,6 +16,7 @@ const { createFixture } = require('./fixture.cjs');
   const errors = [];
   try {
     const page = await application.firstWindow();
+    if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForSelector('#empty:not([hidden])');
     await application.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }); });

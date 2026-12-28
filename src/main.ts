@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme } from 'electron';
+import { app, safeStorage, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme } from 'electron';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { access, mkdir } from 'node:fs/promises';
@@ -23,10 +23,22 @@ async function exists(file: string): Promise<boolean> {
   try { await access(file); return true; } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
 }
 app.whenReady().then(async () => {
-  const store = new Store(app.getPath('userData'));
+  const environment = {
+    seal(value: string) {
+      if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'))
+        throw new Error('운영체제의 환경 변수 보호 기능을 사용할 수 없습니다.');
+      return safeStorage.encryptString('dalbear-env-v1:' + value).toString('base64');
+    },
+    open(value: string) {
+      const text = safeStorage.decryptString(Buffer.from(value, 'base64'));
+      if (!text.startsWith('dalbear-env-v1:')) throw new Error('저장된 환경 변수 형식 오류');
+      return text.slice('dalbear-env-v1:'.length);
+    }
+  };
+  const store = new Store(app.getPath('userData'), environment);
   await store.load();
   nativeTheme.themeSource = store.theme();
-  window = new BrowserWindow({ width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
+  window = new BrowserWindow({ autoHideMenuBar: true, width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   const command = (label: string, action: MenuAction, accelerator?: string) => ({ label, accelerator, click: () => window.webContents.send('menu-action', action) });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: '터미널', submenu: [command('로컬 터미널 시작', 'local', 'Ctrl+Shift+T'), command('명령 팔레트', 'palette', 'Ctrl+Shift+P'), command('선택 복사', 'copy'), command('붙여넣기', 'paste'), command('클립보드…', 'clipboard'), command('출력 지우기', 'clear'), command('출력 검색', 'search', 'Ctrl+Shift+F'), { type: 'separator' }, { role: 'quit', label: '종료' }] },
@@ -55,6 +67,8 @@ app.whenReady().then(async () => {
       catch (error) { return { ok: false, error: error instanceof z.ZodError ? '입력값을 확인하세요.' : (error as Error).message }; }
     });
   }
+  handle('seal-environment', z.object({ value: z.string().min(1).max(4096) }), body => environment.seal(body.value));
+  handle('open-environment', z.object({ value: z.string().min(1).max(32768) }), body => environment.open(body.value));
   handle('profiles', z.undefined(), () => store.profiles());
   handle('clipboard-read', z.undefined(), () => clipboard.readText());
   handle('clipboard-write', z.string().min(1), text => clipboard.writeText(text));

@@ -135,6 +135,8 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
     assert.equal(await fs.readFile(destination, 'utf8'), 'new file');
     assert.ok(!(await query('list_remote_files', { tabId, remotePath: '/' })).entries.some(e => e.name.endsWith('.part')));
     assert.ok(Array.isArray(await query('list_saved_sessions')));
+    const pageOfSessions = await query('list_saved_sessions', { offset: 0 });
+    assert.ok(pageOfSessions.entries.length && pageOfSessions.nextOffset === pageOfSessions.entries.length);
     const savedLayouts = await query('list_workspaces');
     const layoutName = '재실행 배치 검증';
     assert.ok(savedLayouts.some(item => item.name === layoutName));
@@ -558,6 +560,8 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
     await card.getByRole('button', { name: '승인' }).waitFor();
     await duplicateTabs.first().getByRole('button', { name: /닫기/ }).click();
     await duplicateTabs.waitFor({ state: 'detached' });
+    const toolsToggle = page.locator('#tools-toggle');
+    if (await toolsToggle.getAttribute('aria-expanded') === 'false') await toolsToggle.click();
     await page.locator('#new-local').click();
     await duplicateTabs.waitFor();
     await card.getByRole('button', { name: '승인' }).click();

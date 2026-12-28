@@ -113,6 +113,8 @@ export interface Api {
   highlights(): Promise<Highlight[]>;
   saveHighlight(highlight: Highlight): Promise<Highlight[]>;
   deleteHighlight(id: string): Promise<Highlight[]>;
+  sealEnvironment(value: string): Promise<string>;
+  openEnvironment(value: string): Promise<string>;
   profiles(): Promise<Profile[]>;
   saveProfile(profile: Profile): Promise<Profile[]>;
   deleteProfile(id: string): Promise<Profile[]>;

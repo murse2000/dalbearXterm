@@ -3,7 +3,8 @@ import { mkdir, readFile, writeFile, copyFile, access, rm, readdir, realpath } f
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
-const output = path.resolve('release/native-win-x64');
+const folder = process.argv.includes('--qa') ? 'qa-win-x64' : process.argv.includes('--preview') ? 'preview-win-x64' : 'native-win-x64';
+const output = path.resolve('release', folder);
 const hostOutput = path.resolve('.tools/native-host-build');
 const rust = path.resolve('.tools/rust-target');
 const rustManifest = 'native/Cargo.toml';
@@ -14,7 +15,7 @@ await import('./build-icon.mjs');
 execFileSync('dotnet', ['restore', 'src/NativeHost.csproj', '--locked-mode', '--packages', '.tools/nuget'], { stdio: 'inherit' });
 execFileSync('dotnet', ['build', 'src/NativeHost.csproj', '-c', 'Release', '--no-restore', `-p:Version=${manifest.version}`, '-o', hostOutput], { stdio: 'inherit' });
 await mkdir(path.join(output, 'web'), { recursive: true });
-const expectedOutput = path.join(await realpath('release'), 'native-win-x64');
+const expectedOutput = path.join(await realpath('release'), folder);
 if (await realpath(output) !== expectedOutput) throw new Error('배포 폴더가 작업 경로를 벗어났습니다.');
 for (const name of ['runtime', 'node_modules', 'backend.cjs', 'licenses/Node.js.txt']) {
   const old = path.join(output, name);

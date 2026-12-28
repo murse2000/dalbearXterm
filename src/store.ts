@@ -8,9 +8,28 @@ type Settings = z.infer<typeof fileSchema>;
 export class Store {
   private settings: Settings = { version: 1, profiles: [], knownHosts: {}, theme: 'light', home: { background: null, logoDataUrl: null }, commands: [], display: { ...DEFAULT_DISPLAY }, highlights: [], workspaces: [] };
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private readonly directory: string) {}
+  constructor(private readonly directory: string, private readonly protection?: { seal(text: string): string; open(blob: string): string }) {}
+  private seal = (_key: string, item: unknown) => {
+    if (item && typeof item === 'object' && 'kind' in item && item.kind === 'local' && 'environment' in item && typeof item.environment === 'string') {
+      if (!this.protection) throw new Error('환경 변수를 안전하게 저장할 수 없습니다.');
+      const { environment, ...profile } = item;
+      return { ...profile, protectedEnvironment: this.protection.seal(environment) };
+    }
+    return item;
+  };
+  private open = (_key: string, item: unknown) => {
+    if (item && typeof item === 'object' && 'kind' in item && item.kind === 'local' && 'protectedEnvironment' in item) {
+      if (!this.protection || typeof item.protectedEnvironment !== 'string') throw new Error('환경 변수 복원 실패');
+      return { ...item, environment: this.protection.open(item.protectedEnvironment) };
+    }
+    return item;
+  };
   async load(): Promise<void> {
-    try { this.settings = fileSchema.parse(JSON.parse(await readFile(path.join(this.directory, 'settings.json'), 'utf8'))); }
+    try {
+      const raw = await readFile(path.join(this.directory, 'settings.json'), 'utf8');
+      this.settings = fileSchema.parse(JSON.parse(raw, this.open));
+      if (/"environment"\s*:/.test(raw)) await this.update(() => {});
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('설정 파일을 읽지 못했습니다. 원본을 보존한 상태로 파일 형식과 권한을 확인하세요.', { cause: error }); }
   }
   profiles(): Profile[] { return structuredClone(this.settings.profiles); }
@@ -47,7 +66,7 @@ export class Store {
       fileSchema.parse(next);
       await mkdir(this.directory, { recursive: true });
       const file = path.join(this.directory, 'settings.json');
-      await writeFile(`${file}.tmp`, JSON.stringify(next, null, 2), { mode: 0o600 });
+      await writeFile(`${file}.tmp`, JSON.stringify(next, this.seal, 2), { mode: 0o600 });
       await rename(`${file}.tmp`, file);
       this.settings = next;
     });

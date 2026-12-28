@@ -12,6 +12,7 @@ const path = require('node:path');
   const application = await electron.launch({ executablePath: require('electron'), args: ['.'], cwd: path.resolve('.'), env, timeout: 30000 });
   try {
     const page = await application.firstWindow();
+    if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
     await page.waitForSelector('#empty:not([hidden])');
     // 일반 테마 홈 화면 (진입점 확인)
     await page.screenshot({ path: path.join(root, '01-home-light.png') });

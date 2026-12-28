@@ -1,4 +1,5 @@
 mod automation;
+mod environment;
 mod mcp;
 mod monitor;
 mod session;
@@ -143,6 +144,8 @@ impl App {
                     .unwrap()
                     .edit("highlights", body, action.ends_with("save"), 100)
             }
+            "seal-environment" => Ok(json!(environment::seal(string(&body, "value", 1, 4096)?)?)),
+            "open-environment" => Ok(json!(environment::open(string(&body, "value", 1, 32768)?)?)),
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
             "process-snapshot" => {
                 let roots = self.sessions.lock().unwrap().iter()
@@ -430,12 +433,13 @@ async fn run(directory: PathBuf) -> Result<()> {
     });
     let mut shutdown = None;
     while let Some(line) = inbox.recv().await {
-        if line.len() > 1024 * 1024 {
-            continue;
-        }
         let Ok(request) = serde_json::from_str::<Request>(&line) else {
             continue;
         };
+        if line.len() > 4 * 1024 * 1024 && request.kind == "invoke" {
+            reply(request.request_id, Err(anyhow::anyhow!("요청이 4 MiB를 초과했습니다.")));
+            continue;
+        }
         if request.kind == "dialog-reply" {
             if let Some(tx) = request
                 .dialog_id

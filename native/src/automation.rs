@@ -87,7 +87,7 @@ pub const TOOLS: &[(&str, &str, &[&str], &[&str])] = &[
         &["runId"],
         &[],
     ),
-    ("list_workspaces", "저장된 작업 공간과 탭 수 조회", &[], &[]),
+    ("list_workspaces", "저장된 작업 공간과 탭 수 조회. offset으로 다음 페이지 조회", &[], &["offset"]),
     (
         "open_workspace",
         "이름으로 작업 공간 복원. SSH 인증은 앱에서 진행",
@@ -108,9 +108,9 @@ pub const TOOLS: &[(&str, &str, &[&str], &[&str])] = &[
     ),
     (
         "list_saved_sessions",
-        "저장된 세션의 이름과 종류 조회",
+        "저장된 세션의 이름과 종류 조회. offset으로 다음 페이지 조회",
         &[],
-        &[],
+        &["offset"],
     ),
     (
         "get_connection_info",

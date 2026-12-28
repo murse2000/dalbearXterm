@@ -47,6 +47,12 @@ export function resizePanes() {
   grid.style.setProperty('--col', ratios.x + '%');
   grid.style.setProperty('--row', ratios.y + '%');
 }
+export function syncNativeMenu(): void {
+  const visible = !document.body.matches('.minimal, .zen');
+  const host = window as unknown as { chrome?: { webview?: { postMessage(value: string): void } } };
+  host.chrome?.webview?.postMessage(visible ? 'menu-show' : 'menu-hide');
+}
+
 export function mountWorkbench(changed: () => void) {
   el('notice-clear').onclick = () => el('notice-items').replaceChildren();
   el('notice-center').addEventListener('toggle', () => el('notifications').classList.remove('unread'));
@@ -57,7 +63,7 @@ export function mountWorkbench(changed: () => void) {
   });
   const zen = () => {
     const on = document.body.classList.toggle('zen');
-    (window as unknown as { chrome?: { webview?: { postMessage(value: string): void } } }).chrome?.webview?.postMessage(on ? 'zen-on' : 'zen-off');
+    syncNativeMenu();
     el('zen').setAttribute('aria-pressed', String(on));
   };
   el('zen').onclick = zen;

@@ -46,6 +46,16 @@ async function openApp(settings) {
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForSelector('.home-brand');
     await page.waitForFunction(() => document.querySelector('#ports .port, #ports .profile-empty'));
+    assert.equal(await page.locator('.app-header').isVisible(), false);
+    const height = await page.evaluate(() => innerHeight);
+    assert.equal(await page.locator('.workspace-bar').evaluate(node => node.offsetHeight), 30);
+    await page.screenshot({ path: path.join(root, 'minimal-home.png') });
+    await page.locator('#side-toggle').click();
+    assert.ok(await page.locator('#profiles').isVisible());
+    await page.locator('#side-toggle').click();
+    await page.locator('#tools-toggle').click();
+    await page.waitForFunction(h => innerHeight < h, height, { timeout: 5000 });
+    console.log('Native menu height (px):', height - await page.evaluate(() => innerHeight));
     await page.locator('#new-ssh').click();
     await page.locator('#session-name').fill('네이티브 표시 검증');
     await page.locator('#ssh-host').fill('127.0.0.1'); await page.locator('#ssh-port').fill(String(fixture.port)); await page.locator('#ssh-user').fill('tester');
@@ -93,11 +103,28 @@ async function openApp(settings) {
     assert.equal(stored[0].pattern, 'ERROR');
     assert.deepEqual(restartedErrors, []);
     await restarted.screenshot({ path: path.join(root, 'native-restored.png') });
-    await restarted.locator('#new-local').click();
+    assert.equal(await restarted.locator('#tools-toggle').getAttribute('aria-expanded'), 'true');
+    await restarted.locator('#tools-toggle').click();
+    await restarted.locator('#empty-local').click();
     await restarted.waitForFunction(() => [...document.querySelectorAll('.session-pane:not([hidden]) .xterm-rows')]
       .some(row => row.textContent.includes('PS ')), null, { timeout: 15000 });
     assert.deepEqual(restartedErrors, []);
-    console.log(JSON.stringify({ passed: true, checks: ['네이티브 글꼴 적용', '네이티브 하이라이트 색상', '재실행 복원', '페이지 오류 없음'], screenshots: root }, null, 2));
+    assert.equal(await restarted.locator('.session-toolbar').isVisible(), false);
+    await restarted.screenshot({ path: path.join(root, 'minimal-terminal.png') });
+    await restarted.keyboard.press('F11');
+    await restarted.locator('.workspace-bar').waitFor({ state: 'hidden' });
+    await restarted.keyboard.press('Escape');
+    await restarted.locator('.workspace-bar').waitFor();
+    await restarted.waitForFunction(h => innerHeight === h, height, { timeout: 5000 });
+    assert.equal(await restarted.locator('.terminal-wrap').evaluate(node => node.getBoundingClientRect().top), 30);
+    await restarted.locator('#tools-toggle').click();
+    await restarted.locator('.session-toolbar').waitFor();
+    await restarted.locator('#theme-select').selectOption('dark');
+    await restarted.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+    await restarted.locator('#tools-toggle').click();
+    await restarted.screenshot({ path: path.join(root, 'minimal-dark.png') });
+    assert.deepEqual(restartedErrors, []);
+    console.log(JSON.stringify({ passed: true, checks: ['미니멀 홈·사이드바', '도구 표시 복원', '글꼴·하이라이트', '긴 로그 검색', '집중 모드', '다크 테마', '페이지 오류 없음'], screenshots: root }, null, 2));
   } finally {
     if (app) { try { await app.browser.close(); } catch {} try { app.child.kill(); } catch {} }
     await fixture.close();

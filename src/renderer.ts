@@ -1,3 +1,6 @@
+import { runPowerShell } from './powershell';
+import { findNext, refreshSearchColors, buildSearchBar, recordHistory, browseHistory } from './terminal-controls';
+import { WorkspaceTabs, encodeResume, decodeResume, listPage } from './workspace-state';
 import { Terminal, type IDecoration, type IMarker, type IBufferLine } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
@@ -16,13 +19,13 @@ import { mountLayout } from './dev-layout';
 import { temporaryProfile } from './model';
 import { encodeSend, displaySchema, highlightSchema, profileSchema, workspaceSchema, DEFAULT_DISPLAY, type Api, type AppEvent, type Credentials, type Profile, type ConnectionState, type PortInfo, type Theme, type HomeAppearance, type SavedCommand, type Display, type Highlight, type Workspace } from './model';
 
-import { mountWorkbench, popup, detach, ratios, resizePanes, updatePopups, notify } from './workbench';
+import { mountWorkbench, syncNativeMenu, popup, detach, ratios, resizePanes, updatePopups, notify } from './workbench';
 import { Job, Jobs } from './jobs';
 const jobs = new Jobs();
 declare global { interface Window { terminal: Api } }
 const api = window.terminal;
 const records = new Records();
-const workspaceTabs = new Map<string, string[]>();
+const workspaceTabs = new WorkspaceTabs();
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => element<HTMLInputElement>(id);
 const value = (id: string) => (element(id) as HTMLInputElement | HTMLSelectElement).value;
@@ -64,6 +67,7 @@ interface View {
   highlightRows: Map<number, { text: string; nodes: { decoration: IDecoration; marker: IMarker }[] }>;
   filter: ReturnType<typeof createLogFilter>;
   shareOutput: boolean;
+  protectedEnvironment?: string;
   cwd?: string;
   projectHighlights?: Highlight[];
   interrupted?: string;
@@ -595,79 +599,6 @@ function scheduleHighlights(view: View): void {
     if (!view.pane.hidden) refreshHighlights(view);
   }, 80);
 }
-// 터미널 검색: 테마에 맞는 강조색을 쓰고, 결과 개수를 함께 보여 준다.
-function searchDecorations(): { matchBackground: string; matchBorder: string; matchOverviewRuler: string; activeMatchBackground: string; activeMatchBorder: string; activeMatchColorOverviewRuler: string } {
-  return theme === 'dark'
-    ? { matchBackground: '#5a4a1a', matchBorder: '#8a6a10', matchOverviewRuler: '#c9a227', activeMatchBackground: '#8a5a00', activeMatchBorder: '#d99a00', activeMatchColorOverviewRuler: '#ffb300' }
-    : { matchBackground: '#ffe082', matchBorder: '#f0c040', matchOverviewRuler: '#e0a800', activeMatchBackground: '#ffb300', activeMatchBorder: '#d18b00', activeMatchColorOverviewRuler: '#ef6c00' };
-}
-function clearSearch(view: View): void {
-  view.search.clearDecorations();
-  view.searchCount.textContent = '';
-}
-function findNext(view: View, incremental = false): void {
-  const term = view.searchInput.value;
-  if (!term) { clearSearch(view); return; }
-  view.search.findNext(term, { ...view.searchOptions, incremental, decorations: searchDecorations() });
-}
-function findPrevious(view: View): void {
-  const term = view.searchInput.value;
-  if (!term) { clearSearch(view); return; }
-  view.search.findPrevious(term, { ...view.searchOptions, decorations: searchDecorations() });
-}
-function toggleSearchOption(view: View, name: 'caseSensitive' | 'regex', control: HTMLButtonElement): void {
-  view.searchOptions[name] = !view.searchOptions[name];
-  control.setAttribute('aria-pressed', String(view.searchOptions[name]));
-  findNext(view);
-}
-function refreshSearchColors(view: View): void {
-  if (view.searchInput.value) findNext(view);
-}
-function buildSearchBar(view: View, search: SearchAddon): HTMLElement {
-  const bar = document.createElement('div'); bar.className = 'search-bar';
-  const searchBox = document.createElement('input');
-  searchBox.className = 'search-box'; searchBox.placeholder = '출력 검색'; searchBox.ariaLabel = '터미널 출력 검색'; searchBox.autocomplete = 'off';
-  const caseButton = button('Aa', () => toggleSearchOption(view, 'caseSensitive', caseButton), '대소문자 구분');
-  caseButton.setAttribute('aria-pressed', 'false'); caseButton.classList.add('search-toggle');
-  const regexButton = button('.*', () => toggleSearchOption(view, 'regex', regexButton), '정규식 사용');
-  regexButton.setAttribute('aria-pressed', 'false'); regexButton.classList.add('search-toggle');
-  const previousButton = button('↑', () => findPrevious(view), '이전 결과 (Shift+Enter)');
-  const nextButton = button('↓', () => findNext(view), '다음 결과 (Enter)');
-  const count = document.createElement('span'); count.className = 'search-count'; count.ariaLive = 'polite';
-  view.searchInput = searchBox; view.searchCount = count;
-  search.onDidChangeResults(({ resultIndex, resultCount }) => {
-    count.textContent = resultCount > 0 ? `${resultIndex + 1}/${resultCount}` : (searchBox.value ? '없음' : '');
-    count.classList.toggle('no-result', resultCount === 0 && !!searchBox.value);
-  });
-  searchBox.addEventListener('input', () => findNext(view, true));
-  searchBox.addEventListener('keydown', event => {
-    if (event.key === 'Enter') { event.preventDefault(); if (event.shiftKey) findPrevious(view); else findNext(view); }
-    else if (event.key === 'Escape') { event.preventDefault(); clearSearch(view); view.term.focus(); }
-  });
-  bar.append(searchBox, caseButton, regexButton, previousButton, nextButton, count);
-  return bar;
-}
-// 송신 기록: 세션 안에서만 유지하고, 재연결 후 자동 재전송하지 않는다.
-function recordHistory(view: View, value: string): void {
-  if (!value) return;
-  view.historyIndex = -1; view.historyDraft = '';
-  if (view.history.at(-1) === value) return;
-  view.history.push(value);
-  if (view.history.length > 100) view.history.shift();
-}
-function browseHistory(view: View, command: HTMLInputElement, direction: -1 | 1): boolean {
-  if (!view.history.length) return false;
-  if (direction === -1) {
-    if (view.historyIndex === -1) { view.historyDraft = command.value; view.historyIndex = view.history.length - 1; }
-    else if (view.historyIndex > 0) view.historyIndex--;
-    command.value = view.history[view.historyIndex];
-    return true;
-  }
-  if (view.historyIndex === -1) return false;
-  if (view.historyIndex < view.history.length - 1) { view.historyIndex++; command.value = view.history[view.historyIndex]; }
-  else { view.historyIndex = -1; command.value = view.historyDraft; }
-  return true;
-}
 function reorderViews(order: string[]): void {
   const entries = order.map(key => [key, views.get(key)!] as const);
   views.clear();
@@ -887,6 +818,8 @@ async function reconnect(view: View): Promise<void> {
   else showDialog(view.profile.kind, view.profile);
 }
 async function connect(profile: Profile, credentials: Credentials, showIpv4?: boolean): Promise<string> {
+  const protectedEnvironment = profile.kind === 'local' && profile.environment
+    ? await api.sealEnvironment(profile.environment) : undefined;
   if (views.size === 0) sidebarExpanded(false);
   const id = crypto.randomUUID();
   const term = new Terminal(terminalOptions());
@@ -923,12 +856,12 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   });
   const logButton = button('○ 로그', async () => view.log ? api.logStop(id) : api.logStart(id), '원본 바이트 및 타임스탬프 로그 저장');
   const reconnectButton = button('연결 종료', () => connectionOpen(view) ? api.disconnect(id) : reconnect(view));
-  const searchBox = document.createElement('input'); searchBox.className = 'search-box'; searchBox.placeholder = '출력 검색'; searchBox.ariaLabel = '터미널 출력 검색';
+  const searchBox = document.createElement('input');
   const wrap = document.createElement('div'); wrap.className = 'terminal-wrap'; const host = document.createElement('div'); host.className = 'terminal-host'; const hex = document.createElement('pre'); hex.className = 'hex-view'; hex.hidden = true; wrap.append(host, hex);
   const message = document.createElement('div'); message.className = 'session-message'; message.textContent = '연결 준비 중';
   const sendbar = document.createElement('form'); sendbar.className = 'sendbar'; sendbar.hidden = profile.kind !== 'serial';
-  const view: View = { id, profile, label: profile.name, state: 'connecting', term, fit: fitAddon, search, pane, message, hex, hexMode: false, hexHistory: new HexHistory(), log: false, logButton, connectButton: reconnectButton, observer: new ResizeObserver(() => fit(view)), history: [], historyIndex: -1, historyDraft: '', searchInput: searchBox, searchCount: document.createElement('span'), searchOptions: { caseSensitive: false, regex: false }, highlightRows: new Map(), filter, shareOutput: false };
-  const searchBar = buildSearchBar(view, search);
+  const view: View = { id, profile, protectedEnvironment, label: profile.name, state: 'connecting', term, fit: fitAddon, search, pane, message, hex, hexMode: false, hexHistory: new HexHistory(), log: false, logButton, connectButton: reconnectButton, observer: new ResizeObserver(() => fit(view)), history: [], historyIndex: -1, historyDraft: '', searchInput: searchBox, searchCount: document.createElement('span'), searchOptions: { caseSensitive: false, regex: false }, highlightRows: new Map(), filter, shareOutput: false };
+  const searchBar = buildSearchBar(view, button);
   searchBar.append(filter.toggle);
   toolbar.append(detail, searchBar, button('HEX', () => { view.hexMode = !view.hexMode; hex.hidden = !view.hexMode; scheduleHex(view); }), button('지우기', () => clearTerminal(view)), logButton);
   if (profile.kind === 'ssh') toolbar.append(button('SFTP', () => showFiles(view)));
@@ -984,7 +917,7 @@ async function closeView(id: string): Promise<void> {
   const view = views.get(id); if (!view) return;
   await api.disconnect(id);
   popup(id)?.close();
-  views.delete(id); view.filter.dispose();
+  views.delete(id); workspaceTabs.removeTab(id); view.filter.dispose();
   stopCapture(id);
   studio?.forget(id);
   await api.ai?.forgetTab(id);
@@ -1001,6 +934,7 @@ async function closeView(id: string): Promise<void> {
 }
 function renderWorkspace(): void {
   const home = homeSelected || views.size === 0;
+  document.body.classList.toggle('on-home', home);
   element('empty').hidden = !home; element('workspace').hidden = home;
   element('home-tab').classList.toggle('active', home);
   element<HTMLButtonElement>('split').disabled = views.size < 2;
@@ -1113,8 +1047,14 @@ async function restoreWorkspace(workspace: Workspace, active = () => true): Prom
   try {
     for (const profile of workspace.tabs) {
       if (!active()) break;
-      const existing = [...views.values()].find(view => connectionOpen(view) && !restored.includes(view.id)
-        && JSON.stringify(workspaceProfile(view)) === JSON.stringify(profileSchema.parse(profile)));
+      const target = JSON.stringify(profileSchema.parse(profile));
+      const existing = [...views.values()].find(view => {
+        if (!connectionOpen(view) || restored.includes(view.id)) return false;
+        const candidate = workspaceProfile(view);
+        // A workspace saved before the first PowerShell prompt has no directory constraint.
+        if (profile.kind === 'local' && !profile.cwd && candidate.kind === 'local') delete candidate.cwd;
+        return JSON.stringify(candidate) === target;
+      });
       try {
         restored.push(existing?.id ?? (profile.kind === 'ssh' ? await restoreSsh(profile) : await connect(profile, {})));
       } catch (error) {
@@ -1175,6 +1115,7 @@ async function toggleLiveOutput(): Promise<void> {
 }
 function sidebarExpanded(expanded: boolean): void {
   document.body.classList.toggle('sidebar-collapsed', !expanded);
+  element('side-toggle').setAttribute('aria-expanded', String(expanded));
   element('show-sessions').setAttribute('aria-expanded', String(expanded));
 }
 function toggleSessions(): void {
@@ -1257,7 +1198,7 @@ async function runCommands(view: View, request: AiRequest, background?: Job): Pr
       element('tabs').querySelector('[data-session-id="' + view.id + '"]')?.classList.add('ai-running');
       view.pane.classList.add('ai-running');
       snapshot();
-      const result = await runPowerShell(view, { ...request, value, id: crypto.randomUUID() }, job).catch(error => {
+      const result = await runPowerShell(view, { ...request, value, id: crypto.randomUUID() }, job, studio, () => activateAiTab(view)).catch(error => {
         current.end('unknown');
         view.interrupted = current.jobId;
         notify(view.label + ' · 명령 종료 미확인');
@@ -1284,70 +1225,6 @@ async function runCommands(view: View, request: AiRequest, background?: Job): Pr
     snapshot();
   }
 }
-function runPowerShell(view: View, request: AiRequest, job: AiJob): Promise<Exclude<AiResult, string>> {
-  const marker = 'DALBEAR_' + request.id.replaceAll('-', '');
-  const begin = marker + ':start';
-  const finish = marker + ':exit:';
-  const source = btoa(String.fromCharCode(...new TextEncoder().encode(request.value)));
-  const command = `& { [Console]::WriteLine(); $source = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${source}')); Write-Host ('[AI] ' + $source) -ForegroundColor Cyan; [Console]::WriteLine('${begin}'); $global:LASTEXITCODE = 0; $ErrorActionPreference = 'Stop'; $code = 1; try { & ([scriptblock]::Create($source)) | Out-Host; $ok = $?; if ($LASTEXITCODE) { $code = $LASTEXITCODE } elseif ($ok) { $code = 0 } } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue } finally { [Console]::WriteLine(); [Console]::WriteLine('${finish}' + $code) } }`;
-  return new Promise((resolve, reject) => {
-    let unread: ReturnType<typeof view.term.registerMarker> | undefined;
-    const stream = studio?.streams.get(view.id);
-    stream?.beginCommand();
-    const encoder = new TextEncoder();
-    let started = false;
-    const stop = (reason?: Error) => {
-      clearTimeout(timer);
-      listener.dispose();
-      unread?.dispose();
-      job.stop = undefined;
-      if (reason) reject(reason);
-    };
-    const listener = view.term.onLineFeed(() => {
-      const buffer = view.term.buffer.active;
-      const last = buffer.baseY + buffer.cursorY - 1;
-      let first = last;
-      let line = buffer.getLine(last)?.translateToString(true) ?? '';
-      while (first > 0 && buffer.getLine(first)?.isWrapped && line.length < 100) {
-        line = (buffer.getLine(--first)?.translateToString(false) ?? '') + line;
-      }
-      const finished = started && line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length));
-      // ConPTY는 여러 행을 그린 뒤 한 번만 줄바꿈할 수 있다. 읽지 않은 완성 행만 가져온다.
-      if (started && unread && buffer.type === 'normal') {
-        const end = finished ? first : last + 1;
-        const from = Math.max(0, unread.line);
-        if (end > from) {
-          let block = '';
-          for (let row = from; row < end; row++) {
-            const wrapped = buffer.getLine(row + 1)?.isWrapped;
-            block += (buffer.getLine(row)?.translateToString(!wrapped) ?? '') + (wrapped ? '' : '\n');
-          }
-          unread.dispose();
-          unread = view.term.registerMarker(end - last - 1);
-          job.current?.append(block);
-          if (stream && studio?.streams.get(view.id) === stream) stream.push(encoder.encode(block), studio.rules);
-        }
-      }
-      if (line === begin && !started) {
-        started = true;
-        job.started = true;
-        unread = view.term.registerMarker();
-      } else if (finished) {
-        const exitCode = Number(line.slice(finish.length));
-        const { output, truncated } = job.current!.tail();
-        stop();
-        resolve({ message: `PowerShell 실행 완료 · 종료 코드 ${exitCode}`, exitCode, output: output.trimEnd(), truncated });
-      }
-    });
-    const timer = window.setTimeout(() => {
-      stop(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
-    }, Math.max(0, request.expires - Date.now() - 500));
-    job.stop = stop;
-    if (view.pane.hidden || !job.background) activateAiTab(view);
-    void api.write(view.id, encodeSend(command, 'text', 'cr')).catch(stop);
-  });
-}
-
 async function executeAiAction(request: AiRequest, terminal?: View, savedProfile?: Profile): Promise<AiResult> {
   const { action, value } = request;
   function mark(view: View) {
@@ -1421,7 +1298,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
     case 'search': {
       const view = aiTarget(request); activateAiTab(view);
       view.searchOptions.regex = false;
-      view.searchInput.value = value; findNext(view); view.searchInput.focus(); break;
+      showTools(true); view.searchInput.value = value; findNext(view); view.searchInput.focus(); break;
     }
     case 'set_theme':
       if (value !== 'dark' && value !== 'light') throw new Error('테마를 light 또는 dark로 지정하세요.');
@@ -1557,8 +1434,8 @@ async function automate(request: AiRequest, view?: View): Promise<AiResult> {
       if (op === 'wait_for_job') await item.wait(Math.min(remaining, a.timeoutMs ?? 10000));
       return reply(item.page(a.offset));
     }
-    case 'list_workspaces': return reply((await api.workspaces()).map(w => ({ name: w.name, tabs: w.tabs.length })));
-    case 'list_saved_sessions': return reply(profiles.map(p => ({ name: p.name, kind: p.kind })));
+    case 'list_workspaces': return reply(listPage((await api.workspaces()).map(w => ({ name: w.name, tabs: w.tabs.length })), a.offset));
+    case 'list_saved_sessions': return reply(listPage(profiles.map(p => ({ name: p.name, kind: p.kind })), a.offset));
     case 'get_connection_info': {
       const v = view!;
       return reply({ tabId: v.id, name: v.label, kind: v.profile.kind, state: v.state, destination: description(v.profile), aiClient: aiLabel(v) });
@@ -1645,7 +1522,7 @@ input('auto-resume').checked = localStorage.getItem('resume.enabled') === 'true'
 function snapshot() {
   if (!readyForSnapshot || workspaceBusy || !input('auto-resume').checked) return;
   try {
-    if (views.size) localStorage.setItem(resumeKey, JSON.stringify(currentWorkspace('마지막 작업')));
+    if (views.size) localStorage.setItem(resumeKey, encodeResume(currentWorkspace('마지막 작업'), [...views.values()].map(v => v.protectedEnvironment)));
     else localStorage.removeItem(resumeKey);
   } catch { notify('작업 복구 정보를 저장하지 못했습니다.'); }
 }
@@ -1935,13 +1812,27 @@ element('new-session-local').addEventListener('click', () => {
   newSessionDialog.close();
   void run(local);
 });
+function showTools(visible: boolean): void {
+  document.body.classList.toggle('minimal', !visible);
+  syncNativeMenu();
+  element('tools-toggle').setAttribute('aria-expanded', String(visible));
+  element('tools-toggle').title = visible ? '도구 접기' : '메뉴와 터미널 도구 표시';
+}
+showTools(localStorage.getItem('terminal-tools') === 'open');
+element('tools-toggle').addEventListener('click', () => {
+  const open = document.body.classList.contains('minimal');
+  showTools(open);
+  localStorage.setItem('terminal-tools', open ? 'open' : 'closed');
+  if (!homeSelected && activeId) views.get(activeId)?.term.focus();
+});
+element('side-toggle').addEventListener('click', () => sidebarExpanded(document.body.classList.contains('sidebar-collapsed')));
 element('show-sessions').addEventListener('click', toggleSessions);
 element('rail-sessions').addEventListener('click', toggleSessions);
 element('rail-files').addEventListener('click', () => { void run(() => showFiles()); });
 element('rail-ports').addEventListener('click', () => { sidebarMode('sessions'); element('ports').scrollIntoView(); });
 element('toolbar-files').addEventListener('click', () => { void run(() => showFiles()); });
 element('toolbar-log').addEventListener('click', () => { const view = activeId ? views.get(activeId) : undefined; if (view) view.logButton.click(); });
-element('home-tab').addEventListener('click', () => { homeSelected = true; sidebarExpanded(true); renderWorkspace(); });
+element('home-tab').addEventListener('click', () => { homeSelected = true; renderWorkspace(); });
 element('refresh-ports').addEventListener('click', () => { void run(refreshPorts); });
 input('profile-filter').addEventListener('input', renderProfiles);
 element('dialog-close').addEventListener('click', () => element<HTMLDialogElement>('connection-dialog').close());
@@ -1961,7 +1852,7 @@ element('workspace-open-saved').addEventListener('click', () => {
 element('workspace-delete').addEventListener('click', () => { void run(async () => {
   const workspace = workspaces.find(item => item.id === value('workspaces-list'));
   if (workspace && confirm(`“${workspace.name}” 작업 공간을 삭제할까요?`)) {
-    workspaces = await api.deleteWorkspace(workspace.id); renderWorkspaces();
+    workspaces = await api.deleteWorkspace(workspace.id); workspaceTabs.delete(workspace.id); renderWorkspaces();
   }
 }); });
 element('ssh-auth').addEventListener('change', authFields);
@@ -1978,7 +1869,7 @@ splitButton.addEventListener('click', () => {
     option.setAttribute('aria-pressed', String(count === (splitPaneIds.length || 1)));
   }
   splitMenu.showPopover();
-  const rect = splitButton.getBoundingClientRect();
+  const rect = (splitButton.offsetWidth ? splitButton : element('tools-toggle')).getBoundingClientRect();
   splitMenu.style.left = Math.max(0, Math.min(rect.left, innerWidth - splitMenu.offsetWidth)) + 'px';
   splitMenu.style.top = rect.bottom + 'px';
   splitMenu.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
@@ -2005,7 +1896,7 @@ api.onMenu(action => {
   else if (action in controls) element(controls[action as keyof typeof controls]).click();
   else if (action === 'disconnect' && current) void run(() => api.disconnect(current.id));
   else if (action === 'clear' && current) clearTerminal(current);
-  else if (action === 'search' && current) current.pane.querySelector<HTMLInputElement>('.search-box')?.focus();
+  else if (action === 'search' && current) { showTools(true); current.searchInput.focus(); }
   else if (action === 'theme-light' || action === 'theme-dark') void run(() => changeTheme(action === 'theme-dark' ? 'dark' : 'light'));
 });
 window.addEventListener('keydown', event => {
@@ -2056,7 +1947,13 @@ void run(async () => {
   applyTheme(currentTheme); applyHomeAppearance(appearance); display = currentDisplay; highlights = currentHighlights;
   profiles = await api.profiles(); renderProfiles(); await refreshPorts(); renderWorkspace(); void loadCommands();
   const saved = localStorage.getItem(resumeKey);
-  if (saved && input('auto-resume').checked && !views.size) await restoreWorkspace(workspaceSchema.parse(JSON.parse(saved)));
+  if (saved && input('auto-resume').checked && !views.size) {
+    try {
+      const resume = await decodeResume(saved, api);
+      if (!views.size && input('auto-resume').checked) await restoreWorkspace(resume);
+    }
+    catch { toast('저장된 작업 공간을 복원하지 못했습니다. 설정과 사용자 계정을 확인하세요.'); return; }
+  }
   readyForSnapshot = true;
   snapshot();
 });

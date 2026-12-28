@@ -14,6 +14,8 @@ const api: Api = {
     const handler = (_event: Electron.IpcRendererEvent, theme: Theme) => listener(theme);
     ipcRenderer.on('theme', handler); return () => ipcRenderer.removeListener('theme', handler);
   },
+  sealEnvironment: value => invoke('seal-environment', { value }),
+  openEnvironment: value => invoke('open-environment', { value }),
   profiles: () => invoke('profiles'),
   saveProfile: profile => invoke('profile-save', profile),
   deleteProfile: id => invoke('profile-delete', { id }),

@@ -17,6 +17,7 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
   const errors = [];
   try {
     const page = await application.firstWindow();
+    if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
     page.on('pageerror', error => errors.push(error.message));
     await page.waitForSelector('#empty:not([hidden])');
     await page.locator('#theme-select').selectOption('dark'); await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
@@ -78,7 +79,7 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.locator('#home-tab').click(); await page.waitForSelector('#empty:not([hidden])');
     assert.ok((await page.locator('#home-sessions').innerText()).includes('로컬 SSH 검증'));
     await page.locator('.tab').click();
-    await application.evaluate(({ dialog }, logPath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: logPath }); }, path.join(run, 'capture.bin'));
+    await application.evaluate(({ dialog, app }, { run, logPath }) => { app.setPath('documents', run); dialog.showSaveDialog = async () => ({ canceled: false, filePath: logPath }); }, { run, logPath: path.join(run, 'capture.bin') });
     await page.getByRole('button', { name: '○ 로그', exact: true }).click(); await page.getByRole('button', { name: '● 로그 종료', exact: true }).waitFor();
     await page.locator('.sendbar input').fill('DALBEAR_UI_LOG_OK'); await page.locator('.sendbar button').click(); await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_UI_LOG_OK'));
     await page.getByRole('button', { name: '● 로그 종료', exact: true }).click(); await page.getByRole('button', { name: '○ 로그', exact: true }).waitFor();
@@ -86,17 +87,25 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.getByRole('button', { name: 'HEX', exact: true }).click();
     await page.waitForFunction(() => /^00000000  /.test(document.querySelector('.hex-view').textContent));
     await page.getByRole('button', { name: 'HEX', exact: true }).click();
-    await page.locator('#new-local').click();
+    if (await page.locator('#side-toggle').getAttribute('aria-expanded') !== 'true') await page.locator('#side-toggle').click();
+    await page.locator('#new-local-profile').click();
+    await page.locator('#session-name').fill('로컬 환경 검증');
+    await page.locator('#local-cwd').fill(run);
+    await page.locator('#local-env').fill('DX_TEST=fixture_board');
+    await page.locator('#save-session').check();
+    await page.locator('#connect-button').click();
+    await page.waitForSelector('#connection-dialog:not([open])', {state:'attached'});
+    if (await page.locator('#side-toggle').getAttribute('aria-expanded') === 'true') await page.locator('#side-toggle').click();
     await page.waitForFunction(() => document.querySelector('#session-count').textContent.includes('2'));
     await page.locator('.session-pane:not([hidden]) .session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
-    await page.locator('.session-pane:not([hidden]) .sendbar input').fill('Write-Output DALBEAR_UI_PTY_OK'); await page.locator('.session-pane:not([hidden]) .sendbar button').click();
+    await page.locator('.session-pane:not([hidden]) .sendbar input').fill("if ($env:DX_TEST -eq 'fixture_board' -and (Split-Path -Leaf $PWD) -eq '" + path.basename(run) + "') { Write-Output ('DALBEAR_UI_' + 'PTY_OK') }"); await page.locator('.session-pane:not([hidden]) .sendbar button').click();
     await page.waitForFunction(() => window.__received.includes('DALBEAR_UI_PTY_OK'));
     await page.locator('#split').click(); await page.locator('#split-menu [data-panes="2"]').click();
     assert.equal(await page.locator('.session-pane:not([hidden])').count(), 2);
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_UI_PTY_OK')));
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(rows => rows.textContent.includes('DALBEAR_UI_LOG_OK')));
     await page.screenshot({ path: path.join(root, '03-connected-split.png') });
-    const settings = await fs.readFile(path.join(run, 'settings/settings.json'), 'utf8'); assert.ok(!settings.includes('test-fixture-password'));
+    const settings = await fs.readFile(path.join(run, 'settings/settings.json'), 'utf8'); assert.ok(!settings.includes('test-fixture-password')); assert.ok(!settings.includes('fixture_board') && settings.includes('protectedEnvironment'));
     const ssh = page.locator('.session-pane').filter({ hasText: 'tester@127.0.0.1' });
     await ssh.getByRole('button', { name: '연결 종료', exact: true }).click();
     await ssh.getByRole('button', { name: '다시 연결', exact: true }).waitFor();
@@ -107,7 +116,7 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({ passed: true, checks: ['화면 로드', '렌더러 격리', '세션 저장', 'SSH 연결·송신', 'SFTP 목록', '로그 저장', '로컬 PowerShell', '분할 화면', '자격 증명 미저장'], screenshots: root }, null, 2));
   } catch (error) {
-    const pages = application.windows(); if (pages[0]) { await pages[0].screenshot({ path: path.join(root, 'failure.png') }); console.error(await pages[0].locator('body').innerText()); }
+    console.error(error); const pages = application.windows(); if (pages[0]) { await pages[0].screenshot({ path: path.join(root, 'failure.png') }); console.error(await pages[0].locator('body').innerText()); }
     throw error;
-  } finally { await application.close(); await fixture.close(); }
+  } finally { await fixture.close(); await application.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

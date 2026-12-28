@@ -26,6 +26,10 @@ impl Store {
             data["version"] == 1 && data["knownHosts"].is_object(),
             "지원하지 않는 설정 파일입니다."
         );
+        let legacy = data["profiles"].as_array().is_some_and(|profiles| profiles.iter().any(|p| p.get("environment").is_some()))
+            || data["workspaces"].as_array().is_some_and(|spaces| spaces.iter().any(|space|
+                space["tabs"].as_array().is_some_and(|tabs| tabs.iter().any(|p| p.get("environment").is_some()))));
+        crate::environment::transform(&mut data, false)?;
         let defaults = json!({
             "theme": "light", "home": {"background": null, "logoDataUrl": null},
             "commands": [], "highlights": [], "workspaces": [],
@@ -54,7 +58,9 @@ impl Store {
         for field in ["theme", "home", "display", "ai-startup"] {
             data[field] = clean(field, data[field].clone())?;
         }
-        Ok(Self { file, data })
+        let mut store = Self { file, data };
+        if legacy { store.update(|_| Ok(()))?; }
+        Ok(store)
     }
 
     pub fn get(&self, key: &str) -> Value {
@@ -67,7 +73,9 @@ impl Store {
         let directory = self.file.parent().context("설정 경로 오류")?;
         fs::create_dir_all(directory)?;
         let mut temp = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer_pretty(&mut temp, &next)?;
+        let mut disk = next.clone();
+        crate::environment::transform(&mut disk, true)?;
+        serde_json::to_writer_pretty(&mut temp, &disk)?;
         temp.flush()?;
         temp.as_file().sync_all()?;
         temp.persist(&self.file)?;
@@ -354,7 +362,7 @@ pub fn clean(field: &str, mut v: Value) -> Result<Value> {
                     if v.get("environment").is_some() {
                         for line in string(&v, "environment", 1, 4096)?.split('\n') {
                             let (key, val) = line.split_once('=').context("환경 변수 형식을 확인하세요.")?;
-                            ensure!(!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                            ensure!(key.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                                 && !val.contains(['\r','\0']), "환경 변수 형식을 확인하세요.");
                         }
                     }

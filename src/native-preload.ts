@@ -1,30 +1,18 @@
+import { NativeRequests } from './native-requests';
 import type { Api, AppEvent, MenuAction, SavedCommand, Theme } from './model';
 import type { AiRequest, AiStatus, AiStartup } from './ai-panel';
 
 const bridge = (window as unknown as { chrome: { webview: { postMessage(message: unknown): void; addEventListener(name: string, listener: (event: MessageEvent) => void): void } } }).chrome.webview;
-let sequence = 0;
-const pending = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
+const requests = new NativeRequests(message => bridge.postMessage(message));
+const invoke = requests.invoke.bind(requests);
+window.addEventListener('pagehide', () => requests.close());
 const events = new Set<(event: AppEvent) => void>();
 const menus = new Set<(action: MenuAction) => void>();
 const themes = new Set<(theme: Theme) => void>();
 const aiRequests = new Set<(request: AiRequest | { id: string }) => void>();
-function invoke<T>(action: string, body?: unknown, host = false): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const requestId = ++sequence;
-    const request = { kind: 'invoke', requestId, action, body };
-    const message = host ? JSON.stringify(request) : request;
-    if (typeof message === 'string' && JSON.stringify(message).length > 1024 * 1024) {
-      reject(new Error('클립보드 텍스트가 너무 깁니다. 범위를 줄여 다시 복사하세요.'));
-      return;
-    }
-    pending.set(requestId, { resolve: resolve as (value: unknown) => void, reject });
-    bridge.postMessage(message);
-  });
-}
 bridge.addEventListener('message', ({ data }) => {
   if (data.kind === 'reply') {
-    const request = pending.get(data.requestId); if (!request) return; pending.delete(data.requestId);
-    if (data.ok) request.resolve(data.value); else request.reject(new Error(data.error));
+    requests.reply(data);
   } else if (data.kind === 'event') {
     const event = data.event;
     if (event.type === 'data') { const raw = atob(event.base64); event.bytes = Uint8Array.from(raw, char => char.charCodeAt(0)); delete event.base64; }
@@ -63,6 +51,8 @@ const api: Api = {
   homeAppearance: () => invoke('home-appearance'), setHomeAppearance: appearance => invoke('home-appearance-set', appearance),
   theme: () => invoke('theme'), setTheme: theme => invoke('theme-set', theme),
   onTheme: listener => { themes.add(listener); return () => { themes.delete(listener); }; },
+  sealEnvironment: value => invoke('seal-environment', { value }),
+  openEnvironment: value => invoke('open-environment', { value }),
   profiles: () => invoke('profiles'), saveProfile: profile => invoke('profile-save', profile), deleteProfile: id => invoke('profile-delete', { id }), ports: () => invoke('ports'),
   workspaces: () => invoke('workspaces'), saveWorkspace: workspace => invoke('workspace-save', workspace), deleteWorkspace: id => invoke('workspace-delete', { id }),
   connect: (id, profile, credentials, cols, rows, showIpv4) => invoke('connect', { id, profile, credentials, cols, rows, showIpv4 }), disconnect: id => invoke('disconnect', { id }),

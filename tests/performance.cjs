@@ -20,6 +20,7 @@ const { createFixture } = require('./fixture.cjs');
       await page.waitForFunction(() => document.querySelector('#profiles .profile-empty'));
       const profilesMs = performance.now() - start;
       await page.waitForFunction(() => document.querySelector('#ports .port, #ports .profile-empty'));
+      if (await page.locator('#tools-toggle').getAttribute('aria-expanded') === 'false') await page.locator('#tools-toggle').click();
       const portsMs = performance.now() - start;
       report.startup.push({ visibleMs, profilesMs, portsMs, navigation: await page.evaluate(() => { const n = performance.getEntriesByType('navigation')[0]; return { domMs: n.domContentLoadedEventEnd, loadMs: n.loadEventEnd }; }) });
       for (let click = 0; click < 3; click++) {
