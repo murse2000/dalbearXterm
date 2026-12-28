@@ -5,27 +5,31 @@ export class HexHistory {
   private length = 0;
   private received = 0;
   append(data: Uint8Array): void {
+    const capacity = this.bytes.length;
+    const tail = data.subarray(-capacity);
     this.received += data.length;
-    if (data.length >= this.bytes.length) {
-      this.bytes.set(data.subarray(data.length - this.bytes.length)); this.length = this.bytes.length;
-    } else {
-      const overflow = Math.max(0, this.length + data.length - this.bytes.length);
-      if (overflow) { this.bytes.copyWithin(0, overflow, this.length); this.length -= overflow; }
-      this.bytes.set(data, this.length); this.length += data.length;
-    }
+    const start = (this.received - tail.length) % capacity;
+    const first = Math.min(tail.length, capacity - start);
+    this.bytes.set(tail.subarray(0, first), start);
+    if (first < tail.length) this.bytes.set(tail.subarray(first), 0);
+    this.length = Math.min(capacity, this.length + tail.length);
   }
   clear(): void { this.length = 0; }
   format(): string {
     const lines: string[] = [];
     const offset = this.received - this.length;
-    for (let index = 0; index < this.length; index += 16) {
+    let remaining = 48000;
+    for (let index = Math.floor((this.length - 1) / 16) * 16; index >= 0; index -= 16) {
       let values = ''; let text = '';
       for (let item = index; item < Math.min(index + 16, this.length); item++) {
-        const byte = this.bytes[item]; values += `${item === index ? '' : ' '}${hex[byte]}`;
+        const byte = this.bytes[(offset + item) % this.bytes.length]; values += `${item === index ? '' : ' '}${hex[byte]}`;
         text += byte >= 32 && byte < 127 ? String.fromCharCode(byte) : '.';
       }
-      lines.push(`${(offset + index).toString(16).padStart(8, '0')}  ${values.padEnd(47)}  ${text}\n`);
+      const line = `${(offset + index).toString(16).padStart(8, '0')}  ${values.padEnd(47)}  ${text}\n`;
+      if (line.length > remaining) break;
+      remaining -= line.length;
+      lines.push(line);
     }
-    return lines.join('').slice(-48000);
+    return lines.reverse().join('');
   }
 }

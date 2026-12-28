@@ -69,6 +69,16 @@ async function openApp(settings) {
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows')).fontSize === '20px');
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === 'rgb(255, 107, 107)'), null, { timeout: 10000 });
     await page.screenshot({ path: path.join(root, 'native-highlight.png') });
+    const message = 'ERROR ' + 'x'.repeat(350) + ' 한글끝';
+    await page.locator('.sendbar input').fill(message);
+    await page.locator('.sendbar button[type=submit]').click();
+    await page.getByRole('button', { name: '실시간 로그 필터' }).click();
+    await page.getByLabel('로그 필터 검색').fill('한글끝');
+    const hit = page.locator('.log-filter-results button[data-kind="error"]').filter({ hasText: '한글끝' });
+    await hit.waitFor({ timeout: 10000 });
+    assert.ok((await hit.textContent()).includes(message));
+    await hit.click();
+    await page.waitForSelector('.xterm-selection div');
     assert.deepEqual(errors, []);
     app.browser.close(); app.child.kill(); await once(app.child, 'exit').catch(() => undefined);
 
@@ -83,6 +93,10 @@ async function openApp(settings) {
     assert.equal(stored[0].pattern, 'ERROR');
     assert.deepEqual(restartedErrors, []);
     await restarted.screenshot({ path: path.join(root, 'native-restored.png') });
+    await restarted.locator('#new-local').click();
+    await restarted.waitForFunction(() => [...document.querySelectorAll('.session-pane:not([hidden]) .xterm-rows')]
+      .some(row => row.textContent.includes('PS ')), null, { timeout: 15000 });
+    assert.deepEqual(restartedErrors, []);
     console.log(JSON.stringify({ passed: true, checks: ['네이티브 글꼴 적용', '네이티브 하이라이트 색상', '재실행 복원', '페이지 오류 없음'], screenshots: root }, null, 2));
   } finally {
     if (app) { try { await app.browser.close(); } catch {} try { app.child.kill(); } catch {} }

@@ -705,6 +705,30 @@ fn serial_io(
     Ok(())
 }
 
+// The GUI's outer job survives tab disconnects. Give each shell its own nested job.
+fn shell_job() -> io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    unsafe {
+        let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if handle.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let job = OwnedHandle::from_raw_handle(handle);
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            std::ptr::addr_of!(limits).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        ) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+}
+
 async fn local(
     session: &Session,
     cols: u16,
@@ -766,7 +790,16 @@ async fn local(
     }
     let mut reader = pair.master.try_clone_reader()?;
     let mut writer = pair.master.take_writer()?;
+    let job = shell_job()?;
     let mut child = pair.slave.spawn_command(command)?;
+    let assigned = child.as_raw_handle().is_some_and(|handle| unsafe {
+        windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(job.as_raw_handle(), handle) != 0
+    });
+    if !assigned {
+        let error = io::Error::last_os_error();
+        let _ = child.kill();
+        return Err(error).context("PowerShell 프로세스 그룹을 만들 수 없습니다.");
+    }
     if let Some(pid) = child.process_id() {
         let _ = session.shell_pid.set(pid);
     }
@@ -795,6 +828,7 @@ async fn local(
             }
         }
     }
+    drop(job);
     drop(output);
     if let Some(status) = child.try_wait()? {
         ensure!(

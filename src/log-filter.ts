@@ -1,8 +1,42 @@
-import type { Terminal } from '@xterm/xterm';
+import type { IBuffer, Terminal } from '@xterm/xterm';
 
 const errors = /\b(?:error|fatal|panic|assert(?:ion)?|exception|traceback|failed)\b|guru meditation/i;
 const warnings = /\bwarn(?:ing)?\b/i;
-const boots = /\b(?:boot(?:ing|loader)?|reboot(?:ing)?|restarting|reset|rst:|brownout)\b|u-boot/i;
+const boots = /\b(?:boot(?:ing|loader)?|reboot(?:ing)?|restarting|reset|brownout)\b|\brst:|u-boot/i;
+
+type LogRow = { row: number; end: number; text: string; kind: string };
+
+function startRow(buffer: IBuffer, end: number, first: number): number {
+  let row = end;
+  while (row > first && buffer.getLine(row)?.isWrapped) row--;
+  return row;
+}
+
+function readLine(buffer: IBuffer, row: number, end: number): string {
+  let text = '';
+  // xterm keeps typed spaces but drops empty cells before a wrapped wide character.
+  for (let i = row; i <= end; i++) text += buffer.getLine(i)?.translateToString(true) ?? '';
+  return text;
+}
+
+export function filterLog(buffer: IBuffer, scope: string, query: string) {
+  const search = query.trim().toLowerCase();
+  const rows: LogRow[] = [];
+  let matches = 0;
+  const first = Math.max(0, buffer.length - 2000);
+  for (let end = buffer.length - 1; buffer.type === 'normal' && end >= first;) {
+    const row = startRow(buffer, end, first);
+    const last = end;
+    end = row - 1;
+    const text = readLine(buffer, row, last);
+    if (!text.trim() || (search && !text.toLowerCase().includes(search))) continue;
+    const kind = errors.test(text) ? 'error' : warnings.test(text) ? 'warning' : boots.test(text) ? 'boot' : '';
+    if (scope !== 'all' && !(scope === 'events' ? kind : scope === kind)) continue;
+    matches++;
+    if (rows.length < 100) rows.push({ row, end: last, text, kind });
+  }
+  return { rows, matches };
+}
 
 export function createLogFilter(term: Terminal) {
   const panel = document.createElement('section'); panel.className = 'log-filter'; panel.hidden = true;
@@ -20,32 +54,23 @@ export function createLogFilter(term: Terminal) {
   header.append(scope, query, count); panel.append(header, results);
 
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let shown: { row: number; text: string; kind: string }[] = [];
+  let shown: LogRow[] = [];
   function render(): void {
-    const buffer = term.buffer.active;
-    const search = query.value.trim().toLowerCase();
-    const rows: typeof shown = [];
-    let matches = 0;
-    for (let row = buffer.length - 1; buffer.type === 'normal' && row >= Math.max(0, buffer.length - 2000); row--) {
-      const text = buffer.getLine(row)?.translateToString(true) ?? '';
-      if (!text.trim() || (search && !text.toLowerCase().includes(search))) continue;
-      const kind = errors.test(text) ? 'error' : warnings.test(text) ? 'warning' : boots.test(text) ? 'boot' : '';
-      if (scope.value !== 'all' && !(scope.value === 'events' ? kind : scope.value === kind)) continue;
-      matches++;
-      if (rows.length < 100) rows.push({ row, text, kind });
-    }
+    const { rows, matches } = filterLog(term.buffer.active, scope.value, query.value);
     count.textContent = matches > rows.length ? `${rows.length}/${matches}줄` : `${matches}줄`;
-    if (rows.length === shown.length && rows.every((line, index) => line.row === shown[index].row && line.text === shown[index].text && line.kind === shown[index].kind)) return;
+    if (rows.length === shown.length && rows.every((line, index) => line.row === shown[index].row && line.end === shown[index].end && line.text === shown[index].text && line.kind === shown[index].kind)) return;
     shown = rows;
-    results.replaceChildren(...rows.map(({ row, text, kind }) => {
+    results.replaceChildren(...rows.map(({ row, end, text, kind }) => {
       const jump = document.createElement('button'); jump.type = 'button';
       jump.dataset.kind = kind; jump.textContent = text; jump.title = text;
       jump.onclick = () => {
-        if (term.buffer.active.type !== 'normal' || term.buffer.active.getLine(row)?.translateToString(true) !== text) {
+        const buffer = term.buffer.active;
+        if (buffer.type !== 'normal' || !buffer.getLine(end) || buffer.getLine(end + 1)?.isWrapped ||
+            startRow(buffer, end, Math.max(0, buffer.length - 2000)) !== row || readLine(buffer, row, end) !== text) {
           render(); return;
         }
         term.scrollToLine(row);
-        term.selectLines(row, row);
+        term.selectLines(row, end);
         term.focus();
       };
       return jump;
