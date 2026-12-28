@@ -57,3 +57,10 @@ const api: Api = {
   }
 };
 contextBridge.exposeInMainWorld('terminal', api);
+
+if (process.platform === 'win32') window.addEventListener('DOMContentLoaded', () => {
+  document.documentElement.classList.add('electron-frame');
+  for (const id of ['window-close','window-min','window-max']) {
+    document.getElementById(id)?.addEventListener('click', () => { void invoke('window-control', id); });
+  }
+});

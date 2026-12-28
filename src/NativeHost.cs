@@ -31,8 +31,47 @@ class NativeHost : Form {
   bool backendExited;
   bool customFrame;
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
-  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attribute, ref int value, int size);
-  [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr h, int[] margins);
+  [DllImport("user32.dll")] static extern bool ReleaseCapture();
+  [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int message, IntPtr wParam, IntPtr lParam);
+  Point lastPress;
+  readonly Stopwatch pressInterval = new Stopwatch();
+  void DragCaption() {
+    if (closing || IsDisposed || !customFrame || (Control.MouseButtons & MouseButtons.Left) == 0) return;
+    var pt = Cursor.Position;
+    var area = SystemInformation.DoubleClickSize;
+    if (pressInterval.IsRunning && pressInterval.ElapsedMilliseconds <= SystemInformation.DoubleClickTime &&
+        Math.Abs(pt.X - lastPress.X) <= area.Width / 2 && Math.Abs(pt.Y - lastPress.Y) <= area.Height / 2) {
+      pressInterval.Reset();
+      ToggleMaximize();
+      return;
+    }
+    lastPress = pt;
+    pressInterval.Restart();
+    ReleaseCapture();
+    // Run the system move loop on the top-level HWND, outside WebView2's event callback.
+    SendMessage(Handle, 0x00A1, (IntPtr)2, (IntPtr)((pt.X & 65535) | (pt.Y << 16)));
+  }
+  // In expanded mode the native menu occupies the top row instead of the WebView tab bar.
+  sealed class WindowLight : ToolStripButton {
+    readonly Color color;
+    readonly string symbol;
+    public WindowLight(string label, string mark, string fill, Action action) {
+      AccessibleName = ToolTipText = label; symbol = mark; color = ColorTranslator.FromHtml(fill);
+      AutoSize = false; Size = new Size(20, 20); Margin = Padding.Empty;
+      Click += delegate { action(); };
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+      float d = Math.Min(Width, Height) * .6f;
+      var g = e.Graphics;
+      var state = g.Save();
+      g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+      using (var brush = new SolidBrush(Pressed ? ControlPaint.Dark(color) : color))
+        g.FillEllipse(brush, (Width-d)/2, (Height-d)/2, d, d);
+      g.Restore(state);
+      if (Selected) TextRenderer.DrawText(g, symbol, Font, new Rectangle(Point.Empty, Size), Color.Black,
+        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+  }
   Rectangle normalFrame;
   void ToggleMaximize() {
     if (WindowState == FormWindowState.Maximized) {
@@ -57,17 +96,10 @@ class NativeHost : Form {
     base.WndProc(ref m);
   }
   async Task ConfigureFrame() {
-    try {
-      web.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true;
-    } catch (NotImplementedException) { return; }
-    catch (COMException) { return; }
-    int mica = 2;
-    bool glass = DwmSetWindowAttribute(Handle, 38, ref mica, 4) == 0 &&
-        DwmExtendFrameIntoClientArea(Handle, new int[] { -1, -1, -1, -1 }) == 0;
-    if (glass) web.DefaultBackgroundColor = Color.Transparent;
+    // Full-client DWM glass makes the GDI menu text transparent on some Windows themes.
+    web.DefaultBackgroundColor = AppTheme.Background;
     await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
-      "document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-frame'" +
-      (glass ? ",'mica'" : "") + "))");
+      "document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-frame'))");
     customFrame = true;
     SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37);
   }
@@ -108,7 +140,16 @@ class NativeHost : Form {
     var help = new ToolStripMenuItem("도움말");
     help.DropDownItems.Add("업데이트 확인…", null, async delegate { await CheckUpdates(true); });
     help.DropDownItems.Add("dalbearXterm 정보", null, delegate { AppTheme.ShowMessage(this, "dalbearXterm " + Version + "\n시리얼 · SSH · SFTP 장비 개발 터미널", "정보"); });
-    menu.Items.AddRange(new ToolStripItem[] { terminal, sessions, view, tools, help });
+    menu.MouseDown += delegate(object sender, MouseEventArgs e) {
+      if (e.Button == MouseButtons.Left && menu.GetItemAt(e.Location) == null) BeginInvoke(new Action(DragCaption));
+    };
+    menu.Padding = new Padding(7, 2, 2, 2);
+    menu.Items.AddRange(new ToolStripItem[] {
+      new WindowLight("창 닫기", "×", "#ff5f57", () => BeginInvoke(new Action(Close))),
+      new WindowLight("최소화", "−", "#febc2e", () => WindowState = FormWindowState.Minimized),
+      new WindowLight("최대화 또는 복원", "+", "#28c840", ToggleMaximize),
+      terminal, sessions, view, tools, help
+    });
     Shown += async delegate {
       try {
         StartBackend();
@@ -159,6 +200,7 @@ class NativeHost : Form {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
+          if (customFrame && message == "\"window-drag\"") { BeginInvoke(new Action(DragCaption)); return; }
           if (customFrame && message == "\"window-min\"") { WindowState = FormWindowState.Minimized; return; }
           if (customFrame && message == "\"window-max\"") { ToggleMaximize(); return; }
           if (customFrame && message == "\"window-close\"") { BeginInvoke(new Action(Close)); return; }

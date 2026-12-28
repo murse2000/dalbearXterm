@@ -1,5 +1,5 @@
 const { chromium } = require('playwright');
-const { spawn } = require('node:child_process');
+const { spawn, execFileSync } = require('node:child_process');
 const { once } = require('node:events');
 const net = require('node:net');
 const assert = require('node:assert/strict');
@@ -47,7 +47,13 @@ async function openApp(settings) {
     await page.waitForSelector('.home-brand');
     await page.waitForFunction(() => document.querySelector('#ports .port, #ports .profile-empty'));
     assert.equal(await page.locator('.app-header').isVisible(), false);
+    const drag = (x,y,capture) => {
+      if (process.env.DALBEAR_TEST_DRAG !== '1') return;
+      execFileSync('powershell.exe', ['-NoProfile','-File','tests/window-drag.ps1','-AppId',String(app.child.pid),
+        '-X',String(x),'-Y',String(y),...(capture ? ['-Capture',path.join(root,capture)] : [])], { windowsHide:true, stdio:'inherit' });
+    };
     const height = await page.evaluate(() => innerHeight);
+    drag(420,15,'frame-minimal.png');
     assert.equal(await page.locator('.workspace-bar').evaluate(node => node.offsetHeight), 30);
     await page.locator('#window-max').waitFor();
     const startWidth = await page.evaluate(() => innerWidth);
@@ -64,6 +70,10 @@ async function openApp(settings) {
     await page.locator('#tools-toggle').click();
     await page.waitForFunction(h => innerHeight < h, height, { timeout: 5000 });
     console.log('Native menu height (px):', height - await page.evaluate(() => innerHeight));
+    const menuHeight = height - await page.evaluate(() => innerHeight);
+    drag(490,Math.floor(menuHeight / 2),'frame-menu.png');
+    drag(730,menuHeight + 17);
+    drag(420,menuHeight + 53);
     await page.locator('#new-ssh').click();
     await page.locator('#session-name').fill('네이티브 표시 검증');
     await page.locator('#ssh-host').fill('127.0.0.1'); await page.locator('#ssh-port').fill(String(fixture.port)); await page.locator('#ssh-user').fill('tester');
@@ -107,6 +117,7 @@ async function openApp(settings) {
     const restarted = app.page;
     const restartedErrors = []; restarted.on('pageerror', error => restartedErrors.push(error.message));
     await restarted.waitForSelector('.home-brand');
+    await restarted.waitForFunction(() => document.documentElement.style.getPropertyValue('--terminal-padding') !== '');
     assert.equal(await restarted.evaluate(() => window.terminal.display().then(display => display.fontSize)), 20);
     assert.equal(await restarted.evaluate(() => localStorage.getItem('terminal.budget')), '16');
     assert.equal(await restarted.evaluate(() => document.documentElement.style.getPropertyValue('--terminal-padding')), '9px');
@@ -124,6 +135,15 @@ async function openApp(settings) {
     assert.equal(await restarted.locator('.session-toolbar').isVisible(), false);
     await restarted.screenshot({ path: path.join(root, 'minimal-terminal.png') });
     await restarted.locator('#ai-toggle').click();
+    await restarted.locator('#ai-pages [data-page=monitor]').click();
+    await restarted.locator('#ai-remember').waitFor();
+    assert.ok(await restarted.locator('#ai-remember').evaluate(box => {
+      const label = box.closest('label');
+      const range = document.createRange();
+      range.selectNodeContents(label.lastChild);
+      const text = range.getBoundingClientRect(), rect = box.getBoundingClientRect();
+      return rect.width < 24 && rect.right < text.left && Math.abs(rect.top - text.top) < 6;
+    }));
     await restarted.locator('#ai-autohide').check();
     await restarted.locator('.terminal-wrap').click();
     await restarted.locator('#ai-panel').waitFor({state:'hidden', timeout:3000});

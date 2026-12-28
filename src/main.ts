@@ -39,7 +39,7 @@ app.whenReady().then(async () => {
   await store.load();
   nativeTheme.themeSource = store.theme();
   window = new BrowserWindow({ ...(process.platform === 'win32' ? {
-    titleBarStyle: 'hidden' as const, titleBarOverlay: { height: 30, color: '#00000000', symbolColor: store.theme() === 'dark' ? '#eeeeee' : '#333333' },
+    frame: false,
     backgroundMaterial: 'mica' as const
   } : {}), autoHideMenuBar: true, width: 1480, height: 920, minWidth: 1024, minHeight: 680, backgroundColor: store.theme() === 'dark' ? '#1c222b' : '#f3f3f3', title: 'dalbearXterm', webPreferences: { preload: path.join(__dirname, 'preload.js'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
   const command = (label: string, action: MenuAction, accelerator?: string) => ({ label, accelerator, click: () => window.webContents.send('menu-action', action) });
@@ -70,6 +70,12 @@ app.whenReady().then(async () => {
       catch (error) { return { ok: false, error: error instanceof z.ZodError ? '입력값을 확인하세요.' : (error as Error).message }; }
     });
   }
+  handle('window-control', z.enum(['window-close','window-min','window-max']), action => {
+    if (action === 'window-close') window.close();
+    else if (action === 'window-min') window.minimize();
+    else if (window.isMaximized()) window.unmaximize();
+    else window.maximize();
+  });
   handle('seal-environment', z.object({ value: z.string().min(1).max(4096) }), body => environment.seal(body.value));
   handle('open-environment', z.object({ value: z.string().min(1).max(32768) }), body => environment.open(body.value));
   handle('profiles', z.undefined(), () => store.profiles());
@@ -80,7 +86,6 @@ app.whenReady().then(async () => {
   handle('home-appearance-set', homeAppearanceSchema, appearance => store.setHomeAppearance(appearance));
   handle('theme-set', themeSchema, async theme => {
     await store.setTheme(theme); nativeTheme.themeSource = theme;
-    if (process.platform === 'win32') window.setTitleBarOverlay({ symbolColor: theme === 'dark' ? '#eeeeee' : '#333333' });
     window.setBackgroundColor(theme === 'dark' ? '#1c222b' : '#f3f3f3');
     for (const name of ['light', 'dark']) { const item = Menu.getApplicationMenu()?.getMenuItemById(`theme-${name}`); if (item) item.checked = name === theme; }
     window.webContents.send('theme', theme); return theme;

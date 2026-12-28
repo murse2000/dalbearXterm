@@ -302,6 +302,7 @@ body.split .search-box { flex-basis: 65px; }
 #ai-tools { max-height: 135px; overflow: auto; }
 #ai-steps, #ai-flow-name, #ai-flows { width: 100%; margin: 2px 0; }
 #ai-feedback, #ai-badge { color: var(--accent); overflow-wrap: anywhere; }
+#ai-monitor > .check { margin: 6px 0; }
 #ai-monitor summary { cursor: pointer; font-weight: 600; }
 #ai-monitor select { width: 100%; color: inherit; background: var(--surface); }
 #monitor-clients label { display: block; margin: 4px 0; overflow-wrap: anywhere; }
@@ -445,24 +446,21 @@ body.minimal:has(.session-pane:not([hidden]) .recording) #tools-toggle::after {
   .tabs:not(:empty) { min-width: 112px; }
 }
 /* Keep only empty title space draggable. Interactive controls retain pointer events. */
-.window-actions { display: none; }
-.native-frame .window-actions { display: flex; flex: none; align-self: stretch; margin: -2px -6px -2px 4px; }
-.window-actions button { border: 0; border-radius: 0; background: transparent; color: var(--text); width: 44px; font: 10px "Segoe MDL2 Assets"; }
-.window-actions button:hover { background: var(--bar-hover); }
-#window-close:hover { background: #c42b1c; color: white; }
-.native-frame .workspace-bar { app-region: drag; }
-.workspace-bar :is(button, .tabs, .window-actions) { app-region: no-drag; }
-.native-frame #tools-toggle { margin-left: auto; }
+.window-actions { display: none; position: fixed; top: 0; left: 7px; height: 30px; align-items: center; z-index: 3; }
+.native-frame .minimal .window-actions, .electron-frame .window-actions { display: flex; }
+:is(.native-frame,.electron-frame) .minimal.sidebar-collapsed .workspace-bar { padding-left: 78px; }
+:is(.native-frame,.electron-frame) .minimal:not(.sidebar-collapsed) .sidebar { padding-top: 30px; }
+.window-actions button { width: 20px; height: 24px; display: grid; place-items: center; border: none; padding: 0; background: transparent; }
+.window-actions button::before { content: ''; display: grid; place-items: center; width: 12px; height: 12px; border-radius: 50%;
+  color: #0009; font: bold 11px/12px Arial; box-shadow: inset 0 0 0 1px #0002; background: var(--light); }
+#window-close { --light: #ff5f57; --mark: '×'; }
+#window-min { --light: #febc2e; --mark: '−'; }
+#window-max { --light: #28c840; --mark: '+'; }
+.window-actions:is(:hover,:focus-within) button::before { content: var(--mark); }
+.window-actions button:active::before { filter: brightness(.8); }
+.native-frame :is(.workspace-bar,.app-header) { user-select: none; }
 .native-frame #tab-add { margin-right: 36px; }
-.mica, .mica body { background: transparent; }
-.mica .workspace-bar { background: color-mix(in srgb, var(--bar) 78%, transparent); }
-@media (display-mode: window-controls-overlay) {
-  .workspace-bar, .app-header { app-region: drag; }
-  .app-header :is(button,select,input,label) { app-region: no-drag; }
-  body.minimal .workspace-bar, .app-header { padding-right: calc(100vw - env(titlebar-area-width, 100vw) + 6px); }
-}
-@media (hover: hover) {
-  .tab:not(:hover,:focus-within) .close { opacity: 0; }
-}
-body .terminal-wrap, body.split .terminal-wrap { padding: var(--terminal-padding, 6px); }
-#ai-toggle.has-warning { box-shadow: inset 0 -2px #de8932; }
+.electron-frame :is(.workspace-bar,.app-header) { app-region: drag; }
+.electron-frame :is(.workspace-bar,.app-header) :is(button,.tabs,.window-actions,select,input,label) { app-region: no-drag; }
+.electron-frame .app-header { padding-left: 78px; }
+.electron-frame body:not(.minimal) .window-actions { height: var(--tools-height); }
