@@ -62,6 +62,19 @@ async function openApp(settings) {
     await page.locator('#window-max').click();
     await page.waitForFunction(w => innerWidth === w, startWidth, { timeout: 5000 });
     await page.screenshot({ path: path.join(root, 'minimal-home.png') });
+    const captureSheet = async (page,selector,name)=>{
+      const sheet=page.locator(selector);
+      await sheet.waitFor();
+      const info=await sheet.evaluate(el=>{
+        const close=el.querySelector('.dialog-heading > .icon-button,#dx-close');
+        return {radius:getComputedStyle(el).borderRadius,left:close.getBoundingClientRect().left-el.getBoundingClientRect().left,overflow:el.scrollWidth-el.clientWidth};
+      });
+      assert.equal(info.radius,'16px');assert.ok(info.left<25 && info.overflow<=1,JSON.stringify(info));
+      await sheet.screenshot({path:path.join(root,name+'.png')});
+    };
+    await page.locator('#tab-add').click();
+    await captureSheet(page,'#new-session-dialog','new-session');
+    await page.locator('#new-session-dialog .icon-button').click();
     await page.locator('#empty-palette').click();
     await page.locator('#command-palette-filter').fill('>사이드바');
     await page.locator('#command-palette-filter').press('Enter');
@@ -75,6 +88,7 @@ async function openApp(settings) {
     drag(730,menuHeight + 17);
     drag(420,menuHeight + 53);
     await page.locator('#new-ssh').click();
+    await captureSheet(page,'#connection-dialog','connection');
     await page.locator('#session-name').fill('네이티브 표시 검증');
     await page.locator('#ssh-host').fill('127.0.0.1'); await page.locator('#ssh-port').fill(String(fixture.port)); await page.locator('#ssh-user').fill('tester');
     await page.locator('#ssh-auth').selectOption('password'); await page.locator('#ssh-password').fill('test-fixture-password');
@@ -87,6 +101,7 @@ async function openApp(settings) {
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows')].some(row => row.textContent.includes('ERROR_CODE_1')));
     await page.locator('#open-display-settings').click();
     await page.waitForSelector('#terminal-settings-dialog[open]');
+    await captureSheet(page,'#terminal-settings-dialog','settings');
     await page.waitForFunction(() => document.getElementById('display-size').value !== '');
     await page.locator('#display-size').fill('20');
     await page.locator('#display-padding').fill('9');
@@ -100,6 +115,9 @@ async function openApp(settings) {
     await page.waitForFunction(() => [...document.querySelectorAll('.xterm-rows span')].some(span => getComputedStyle(span).color === 'rgb(255, 107, 107)'), null, { timeout: 10000 });
     await page.screenshot({ path: path.join(root, 'native-highlight.png') });
     const message = 'ERROR ' + 'x'.repeat(350) + ' 한글끝';
+    await page.locator('.sendbar input').fill('ERROR_C');
+    await page.locator('.sendbar input').press('ArrowRight');
+    assert.equal(await page.locator('.sendbar input').inputValue(),'ERROR_CODE_1');
     await page.locator('.sendbar input').fill(message);
     await page.locator('.sendbar button[type=submit]').click();
     await page.getByRole('button', { name: '실시간 로그 필터' }).click();
@@ -137,6 +155,10 @@ async function openApp(settings) {
     await restarted.locator('#ai-toggle').click();
     await restarted.locator('#ai-pages [data-page=monitor]').click();
     await restarted.locator('#ai-remember').waitFor();
+    await restarted.locator('#ai-panel').screenshot({path:path.join(root,'monitor.png')});
+    await restarted.locator('#ai-startup-open').click();
+    await captureSheet(restarted,'#ai-startup-dialog','startup');
+    await restarted.locator('#ai-startup-close').click();
     assert.ok(await restarted.locator('#ai-remember').evaluate(box => {
       const label = box.closest('label');
       const range = document.createRange();
@@ -147,6 +169,30 @@ async function openApp(settings) {
     await restarted.locator('#ai-autohide').check();
     await restarted.locator('.terminal-wrap').click();
     await restarted.locator('#ai-panel').waitFor({state:'hidden', timeout:3000});
+    await restarted.keyboard.type('Write-Output DX_SUGGEST');
+    await restarted.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent.includes('DX_SUGGEST'));
+    await restarted.keyboard.press('Enter');
+    await restarted.waitForTimeout(600);
+    await restarted.keyboard.type('Write-Ou');
+    await restarted.locator('.dx-shell-suggestion').filter({hasText:'tput DX_SUGGEST'}).waitFor({timeout:4000});
+    await restarted.keyboard.press('ArrowRight');
+    await restarted.waitForFunction(()=>document.querySelector('.xterm-rows')?.textContent.split('DX_SUGGEST').length>=4,null,{timeout:4000});
+    await restarted.keyboard.press('Enter');
+    await restarted.locator('#desk-open').click();
+    await restarted.getByLabel('목표',{exact:true}).fill('작업실 테스트');
+    await restarted.getByText('초안 만들기',{exact:true}).click();
+    assert.match(await restarted.locator('#dx-draft').inputValue(),/작업실 테스트/);
+    await restarted.screenshot({path:path.join(root,'desk.png')});
+    await restarted.locator('#desk nav').getByText('통합 검색').click();
+    await restarted.locator('#desk details summary').filter({hasText:'DX_SUGGEST'}).first().waitFor({timeout:4000});
+    await restarted.locator('#desk nav').getByText('탭·환경').click();
+    await restarted.getByLabel('현재 탭 그룹').fill('DEV');
+    await restarted.locator('#desk').getByText('적용',{exact:true}).click();
+    assert.match(await restarted.locator('.tab-name').first().textContent(),/DEV/);
+    await restarted.locator('#desk nav').getByText('프로세스').click();
+    await restarted.getByText('프로세스 새로고침',{exact:true}).click();
+    await restarted.locator('#desk section:visible span').filter({hasText:'MB'}).first().waitFor({timeout:5000});
+    await restarted.locator('#dx-close').click();
     await restarted.keyboard.press('F11');
     await restarted.locator('.workspace-bar').waitFor({ state: 'hidden' });
     await restarted.keyboard.press('Escape');
@@ -159,6 +205,20 @@ async function openApp(settings) {
     await restarted.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
     await restarted.locator('#tools-toggle').click();
     await restarted.screenshot({ path: path.join(root, 'minimal-dark.png') });
+    await restarted.locator('#desk-open').click();
+    await restarted.locator('#desk nav').getByText('탭·환경').click();
+    await captureSheet(restarted,'#desk','desk-dark');
+    await restarted.locator('#dx-close').click();
+    await restarted.evaluate(()=>{window.backendTest=new Promise(resolve=>window.addEventListener('backend-reset',e=>{if(e.detail)resolve(true);}));});
+    const findBackend=()=>Number(execFileSync('powershell.exe',['-NoProfile','-Command',
+      "Get-CimInstance Win32_Process -Filter \"ParentProcessId="+app.child.pid+" AND Name='dalbear-backend.exe'\" | Select-Object -ExpandProperty ProcessId"],{encoding:'utf8',windowsHide:true}).trim());
+    const old=findBackend();assert.ok(old>0);process.kill(old);
+    await restarted.locator('.session-message').filter({hasText:'출력 보존'}).waitFor({timeout:6000});
+    await restarted.evaluate(()=>Promise.race([window.backendTest,new Promise((_,reject)=>setTimeout(()=>reject(Error('restart timeout')),6000))]));
+    const replacement=findBackend();assert.ok(replacement>0 && replacement!==old);
+    assert.match(await restarted.locator('.xterm-rows').first().textContent(),/DX_SUGGEST/);
+    await restarted.locator('#new-local').evaluate(el=>el.click());
+    await restarted.locator('.session-pane:not([hidden]) .session-message').filter({hasText:'연결됨'}).waitFor({state:'attached',timeout:8000});
     assert.deepEqual(restartedErrors, []);
     console.log(JSON.stringify({ passed: true, checks: ['미니멀 홈·사이드바', '도구 표시 복원', '글꼴·하이라이트', '긴 로그 검색', '집중 모드', '다크 테마', '페이지 오류 없음'], screenshots: root }, null, 2));
   } finally {

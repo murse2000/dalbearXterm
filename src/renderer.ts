@@ -8,6 +8,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import '@xterm/xterm/css/xterm.css';
 import { HexHistory } from './hex-history';
 import { createLogFilter } from './log-filter';
+import { shellSuggestions, enhance, mountDesk, palette, tags, resumeShell } from './desk';
 import { terminalThemes } from './theme';
 import { homeTextColor, readHomeLogo } from './home-appearance';
 import { isAiSend, mountAiPanel, type AiRequest, type AiResult } from './ai-panel';
@@ -103,7 +104,7 @@ let commandPaletteSelection = 0;
 function applyTheme(next: Theme): void {
   updatePopups(next);
   theme = next; document.documentElement.dataset.theme = next; set('theme-select', next);
-  for (const view of views.values()) { view.term.options.theme = { ...terminalThemes[next] }; refreshSearchColors(view); }
+  for (const view of views.values()) { view.term.options.theme = { ...terminalThemes[next], ...palette() }; refreshSearchColors(view); }
   if (element<HTMLDialogElement>('home-appearance-dialog').open) renderHomePreview();
 }
 async function changeTheme(next: Theme): Promise<void> {
@@ -128,7 +129,7 @@ async function loadCommands(): Promise<void> {
 const paletteTools = [
   ['new-local','로컬 PowerShell 열기'], ['new-ssh','SSH 연결'], ['new-serial','시리얼 연결'],
   ['workspaces-open','작업 공간 관리'], ['open-display-settings','터미널 설정'],
-  ['tools-toggle','도구 모음 전환'], ['side-toggle','사이드바 전환'], ['zen','집중 모드 전환'],
+  ['desk-open','작업실'], ['tools-toggle','도구 모음 전환'], ['side-toggle','사이드바 전환'], ['zen','집중 모드 전환'],
   ['ai-toggle','AI 패널 전환'], ['home-tab','시작 화면']
 ];
 function renderCommandPaletteList(): void {
@@ -534,7 +535,7 @@ function terminalOptions(): ConstructorParameters<typeof Terminal>[0] {
   return {
     cursorBlink: display.cursorBlink, allowProposedApi: true, fontFamily: display.fontFamily,
     fontSize: display.fontSize, lineHeight: display.lineHeight, scrollback: scrollbackLines(display.scrollback, 80, memoryBudget),
-    cursorStyle: display.cursorStyle, theme: { ...terminalThemes[theme] }
+    cursorStyle: display.cursorStyle, theme: { ...terminalThemes[theme], ...palette() }
   };
 }
 function disposeHighlight(view: View, row: number): void {
@@ -714,6 +715,16 @@ function renderTab(view: View, home: boolean): HTMLElement {
   tab.title = `${view.label} · ${description(view.profile)}\n드래그로 순서 변경 · 더블클릭 또는 F2로 이름 변경`;
   const dot = document.createElement('span'); dot.className = `state-dot ${view.state}`;
   const name = document.createElement('span'); name.className = 'tab-name'; name.textContent = view.label;
+  const tag=tags.get(view.id);
+  if(tag){
+    name.textContent=[tag.icon,tag.group,view.label].filter(Boolean).join(' · ');
+    tab.style.boxShadow='inset 0 -2px '+tag.color;
+  }
+  const hint=tab.title;
+  tab.onmouseenter=()=>{
+    const b=view.term.buffer.active;
+    tab.title=localStorage.getItem('dx.preview')==='true'?hint+'\n'+[2,1,0].map(i=>b.getLine(b.baseY+b.cursorY-i)?.translateToString(true).slice(0,120)).join('\n'):hint;
+  };
   const close = document.createElement('span'); close.textContent = '×'; close.className = 'close'; close.title = '세션 닫기'; close.setAttribute('role', 'button'); close.ariaLabel = '세션 닫기';
   const activate = (): void => activateAiTab(view);
   tab.addEventListener('click', activate);
@@ -748,7 +759,11 @@ function renderTab(view: View, home: boolean): HTMLElement {
     if (event.dataTransfer) { event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', view.id); }
     tab.classList.add('dragging');
   });
-  tab.addEventListener('dragend', () => { draggingId = undefined; tab.classList.remove('dragging'); clearDropHints(); });
+  tab.addEventListener('dragend', e => {
+    if (draggingId===view.id && (e.clientX<0||e.clientY<0||e.clientX>innerWidth||e.clientY>innerHeight) && !popup(view.id)) {
+      selectPane(view.id); element('pop-terminal').click();
+    }
+    draggingId = undefined; tab.classList.remove('dragging'); clearDropHints(); });
   tab.addEventListener('dragover', event => {
     if (!draggingId || draggingId === view.id) return;
     event.preventDefault();
@@ -827,8 +842,10 @@ function bindTerminalClipboard(view: View, host: HTMLElement): void {
     event.preventDefault(); event.stopPropagation();
     void run(() => pasteTerminal(view, event.clipboardData?.getData('text/plain')));
   }, true);
+  const complete=view.profile.kind==='local'?shellSuggestions(view.term,host):undefined;
   view.term.attachCustomKeyEventHandler(event => {
     if (event.type !== 'keydown' || event.altKey || event.metaKey || event.isComposing) return true;
+    if(event.key==='ArrowRight'&&!event.ctrlKey&&!event.shiftKey&&complete?.()){event.preventDefault();return false;}
     const copy = (event.ctrlKey && event.code === 'KeyC' && (event.shiftKey || view.term.hasSelection()))
       || (event.ctrlKey && !event.shiftKey && event.code === 'Insert');
     const paste = (event.ctrlKey && event.code === 'KeyV') || (!event.ctrlKey && event.shiftKey && event.code === 'Insert');
@@ -930,6 +947,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   const command = document.createElement('input'); command.placeholder = '송신할 내용 · Enter로 전송'; command.ariaLabel = '송신 내용'; command.autocomplete = 'off';
   const eol = document.createElement('select'); for (const [label, name] of [['CR', 'cr'], ['LF', 'lf'], ['CR+LF', 'crlf'], ['없음', 'none']]) eol.add(new Option(label, name)); eol.value = profile.kind === 'serial' ? profile.eol : 'cr';
   const sendButton = document.createElement('button'); sendButton.textContent = '전송 →'; sendButton.type = 'submit'; sendbar.append(mode, command, eol, sendButton);
+  enhance(view,command,api);
   let sending = false;
   // ↑/↓로 이전 송신 내용을 다시 불러온다. 입력을 고치면 기록 탐색을 끝낸다.
   command.addEventListener('input', () => { view.historyIndex = -1; });
@@ -984,7 +1002,7 @@ async function closeView(id: string): Promise<void> {
   await api.disconnect(id);
   popup(id)?.close();
   temporaryTabs.keep(id); repeatGuard.forget(id);
-  views.delete(id); workspaceTabs.removeTab(id); view.filter.dispose();
+  tags.delete(id); resumeShell.delete(id); views.delete(id); workspaceTabs.removeTab(id); view.filter.dispose();
   stopCapture(id);
   studio?.forget(id);
   await api.ai?.forgetTab(id);
@@ -1714,6 +1732,21 @@ element('pop-terminal').onclick = () => void run(async () => {
   renderWorkspace();
 });
 mountLayout();
+mountDesk(api,records,()=>[...views.values()],()=>homeSelected?undefined:activeId,
+  id=>{const v=views.get(id);if(v)activateAiTab(v);},
+  ()=>{applyTheme(theme);reorderViews([...views.keys()].sort((a,b)=>(tags.get(a)?.group??'').localeCompare(tags.get(b)?.group??'')));},
+  p=>showDialog('ssh',p));
+element('workspace').addEventListener('pointerdown',e=>{
+  if(localStorage.getItem('dx.hide')==='true' && (e.target as Element).closest('.terminal-wrap'))sidebarExpanded(false);
+});
+window.addEventListener('backend-reset',e=>{
+  if((e as CustomEvent).detail){toast('연결 서비스 복구 완료 · 탭에서 다시 연결하세요.');return;}
+  resumeShell.clear();
+  for(const v of views.values()){
+    v.log=false;v.logButton.textContent='○ 로그';v.logButton.classList.remove('recording');
+    onEvent({id:v.id,type:'state',state:'disconnected',message:'연결 서비스 중단 · 출력 보존됨'});
+  }
+});
 const studio = api.ai && new Studio(api.ai, assignments, id => !!aiPinnedTab || runningAiCommands.has(id), (id, kind) => {
   if (kind !== 'PowerShell 비정상 종료' && !kind.endsWith('연결 종료')) notify((views.get(id)?.label ?? 'AI') + ' · ' + kind);
 });
@@ -1840,8 +1873,7 @@ function onEvent(event: AppEvent): void {
       studio?.stream(view.id).push(bytes, studio.rules);
     }
     view.hexHistory.append(bytes);
-    scheduleHex(view);
-    scheduleHighlights(view);
+    if(!view.pane.hidden){scheduleHex(view);scheduleHighlights(view);}
   } else if (event.type === 'state') {
     if (shareAllOutput || view.shareOutput) {
       const stream = studio?.stream(view.id);
@@ -1851,6 +1883,14 @@ function onEvent(event: AppEvent): void {
       if (event.state === 'error' || event.state === 'disconnected') notify(view.label + ' · ' + event.message);
       runningAiCommands.get(view.id)?.stop?.(new Error(event.message));
       if (filesId === view.id) { filesId = undefined; sidebarMode('sessions'); }
+    }
+    if(event.state==='error' && view.state==='connected' && resumeShell.delete(view.id) &&
+        view.profile.kind==='ssh' && view.profile.auth==='key'){
+      setTimeout(()=>void run(async()=>{
+        if(!views.has(view.id)||connectionOpen(view))return;
+        const id=await connect(view.profile,{});
+        if(views.get(id)?.state==='connected')await api.write(id,new TextEncoder().encode('tmux new-session -A -s dalbear\r'));
+      }),2000);
     }
     view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? '연결 종료' : '다시 연결'; view.logButton.disabled = !view.log && event.state !== 'connected';
     if (view.profile.kind === 'serial' && event.port) {
@@ -2064,7 +2104,7 @@ element('command-library-new').addEventListener('click', () => openCommandLibrar
 // 작은 도구 아이콘은 자체 SVG로 만들고 MobaXterm 자산을 포함하지 않는다.
 const icons: Record<string, { color: string; body: string }> = {
   serial: { color: '#cf964c', body: '<rect x="6" y="7" width="20" height="15" rx="3"/><path d="M10 7V3m6 4V3m6 4V3M10 22v5m6-5v5m6-5v5"/><path d="M10 12h12M10 17h12" stroke="#fff"/>' },
-  ssh: { color: '#65a261', body: '<rect x="3" y="4" width="26" height="20" rx="2"/><path d="M8 10l5 4-5 4m9 0h6" stroke="#fff"/><path d="M11 28h10m-5-4v4"/>' },
+  ssh: { color: '#65a261', body: '<rect x="4" y="3" width="24" height="10" rx="3"/><rect x="4" y="18" width="24" height="10" rx="3"/><path d="M8 8h3m-3 15h3m6-15h7m-7 15h7" stroke="#fff" stroke-width="2"/>' },
   terminal: { color: '#5b91bd', body: '<rect x="2" y="4" width="28" height="20" rx="2"/><path d="M7 11l5 4-5 4m10 0h6" stroke="#fff"/><path d="M10 28h12m-6-4v4"/>' },
   sessions: { color: '#d7ac39', body: '<path d="M16 2l4 9 10 1-8 7 2 10-8-5-8 5 2-10-8-7 10-1z"/>' },
   split: { color: '#4d9fbb', body: '<rect x="2" y="5" width="28" height="20" rx="1"/><path d="M16 5v20M2 11h28" stroke="#fff"/>' },

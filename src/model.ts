@@ -100,6 +100,7 @@ export interface RemoteEntry { name: string; directory: boolean; size: number; m
 export interface PortInfo { path: string; manufacturer?: string; serialNumber?: string; vid?: number; pid?: number; usbDevice?: UsbDevice; }
 export type MenuAction = 'zen' | 'pop-terminal' | 'serial' | 'ssh' | 'local' | 'local-profile' | 'home' | 'sessions' | 'workspaces' | 'split' | 'files' | 'log' | 'refresh' | 'disconnect' | 'clear' | 'search' | 'palette' | 'display' | 'theme-light' | 'theme-dark' | 'copy' | 'paste' | 'clipboard';
 export interface Api {
+  desktop?<T>(action: 'child-stop'|'remote-editor'|'tunnel'|'ssh-config'|'quake'|'reveal', body: object|string|boolean): Promise<T>;
   ai?: AiApi;
   clipboardRead(): Promise<string>;
   clipboardWrite(text: string): Promise<void>;

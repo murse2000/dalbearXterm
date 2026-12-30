@@ -11,7 +11,10 @@ const menus = new Set<(action: MenuAction) => void>();
 const themes = new Set<(theme: Theme) => void>();
 const aiRequests = new Set<(request: AiRequest | { id: string }) => void>();
 bridge.addEventListener('message', ({ data }) => {
-  if (data.kind === 'reply') {
+  if (data.kind === 'backend-reset') {
+    requests.close('통신 프로세스가 종료되었습니다. 명령은 다시 전송하지 않습니다.');
+    window.dispatchEvent(new CustomEvent('backend-reset', {detail:data.ready}));
+  } else if (data.kind === 'reply') {
     requests.reply(data);
   } else if (data.kind === 'event') {
     const event = data.event;
@@ -23,6 +26,7 @@ bridge.addEventListener('message', ({ data }) => {
   else if (data.kind === 'mcp-request' || data.kind === 'mcp-request-end') for (const listener of aiRequests) listener(data);
 });
 const api: Api = {
+  desktop: (action, body) => invoke(action, body, action === 'quake' || action === 'reveal'),
   clipboardRead: () => invoke('clipboard-read', undefined, true),
   clipboardWrite: text => invoke('clipboard-write', text, true),
   ai: Object.freeze({
@@ -58,7 +62,7 @@ const api: Api = {
   connect: (id, profile, credentials, cols, rows, showIpv4) => invoke('connect', { id, profile, credentials, cols, rows, showIpv4 }), disconnect: id => invoke('disconnect', { id }),
   write: (id, bytes) => invoke('write', { id, bytes: Array.from(bytes) }), resize: (id, cols, rows) => invoke('resize', { id, cols, rows }),
   ack: (id, count) => bridge.postMessage({ kind: 'invoke', action: 'ack', body: { id, count } }), serialSignals: (id, dtr, rts, brk) => invoke('signals', { id, dtr, rts, brk }),
-  logStart: id => invoke('log-start', { id }), logStop: id => invoke('log-stop', { id }),
+  logStart: id => invoke('log-start', { id, keep:Number(sessionStorage.getItem('dx.keep')), mib: Number(localStorage.getItem('dx.logSize')), daily:localStorage.getItem('dx.daily') === 'true' }), logStop: id => invoke('log-stop', { id }),
   listFiles: (id, path) => invoke('files', { id, path }), upload: (id, path) => invoke('upload', { id, path }), download: (id, path) => invoke('download', { id, path }),
   cancelTransfer: transferId => invoke('transfer-cancel', { transferId }), chooseKey: () => invoke('choose-key'),
   commands: () => invoke<SavedCommand[]>('commands'), saveCommand: command => invoke<SavedCommand[]>('command-save', command), deleteCommand: id => invoke<SavedCommand[]>('command-delete', { id }), runCommand: (commandId, targetId) => invoke('command-run', { id: targetId, commandId }),

@@ -15,27 +15,15 @@ using Velopack.Sources;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-class NativeHost : Form {
-  const string Origin = "https://app.dalbear.invalid/";
-  readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
-  readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
-  readonly MenuStrip menu = new MenuStrip { Visible = false };
-  readonly ToolStripMenuItem lightTheme = new ToolStripMenuItem("일반") { Checked = true };
-  readonly ToolStripMenuItem darkTheme = new ToolStripMenuItem("다크");
-  readonly string root = AppDomain.CurrentDomain.BaseDirectory;
-  Process backend;
-  StreamWriter input;
-  IntPtr job;
-  bool closing;
-  bool shutdownComplete;
-  bool backendExited;
-  bool customFrame;
+class TerminalFrame : Form {
+  protected bool closing;
+  protected bool customFrame;
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
   [DllImport("user32.dll")] static extern bool ReleaseCapture();
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int message, IntPtr wParam, IntPtr lParam);
   Point lastPress;
   readonly Stopwatch pressInterval = new Stopwatch();
-  void DragCaption() {
+  protected void DragCaption() {
     if (closing || IsDisposed || !customFrame || (Control.MouseButtons & MouseButtons.Left) == 0) return;
     var pt = Cursor.Position;
     var area = SystemInformation.DoubleClickSize;
@@ -51,29 +39,8 @@ class NativeHost : Form {
     // Run the system move loop on the top-level HWND, outside WebView2's event callback.
     SendMessage(Handle, 0x00A1, (IntPtr)2, (IntPtr)((pt.X & 65535) | (pt.Y << 16)));
   }
-  // In expanded mode the native menu occupies the top row instead of the WebView tab bar.
-  sealed class WindowLight : ToolStripButton {
-    readonly Color color;
-    readonly string symbol;
-    public WindowLight(string label, string mark, string fill, Action action) {
-      AccessibleName = ToolTipText = label; symbol = mark; color = ColorTranslator.FromHtml(fill);
-      AutoSize = false; Size = new Size(20, 20); Margin = Padding.Empty;
-      Click += delegate { action(); };
-    }
-    protected override void OnPaint(PaintEventArgs e) {
-      float d = Math.Min(Width, Height) * .6f;
-      var g = e.Graphics;
-      var state = g.Save();
-      g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-      using (var brush = new SolidBrush(Pressed ? ControlPaint.Dark(color) : color))
-        g.FillEllipse(brush, (Width-d)/2, (Height-d)/2, d, d);
-      g.Restore(state);
-      if (Selected) TextRenderer.DrawText(g, symbol, Font, new Rectangle(Point.Empty, Size), Color.Black,
-        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-    }
-  }
   Rectangle normalFrame;
-  void ToggleMaximize() {
+  protected void ToggleMaximize() {
     if (WindowState == FormWindowState.Maximized) {
       WindowState = FormWindowState.Normal;
       if (!normalFrame.IsEmpty) Bounds = normalFrame;
@@ -95,13 +62,89 @@ class NativeHost : Form {
     }
     base.WndProc(ref m);
   }
+  public void EnableCaption() {
+    customFrame = true;
+    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37);
+  }
+  public bool CaptionAction(string message) {
+    if (!customFrame || IsDisposed) return false;
+    switch (message) {
+      case "\"window-drag\"": BeginInvoke(new Action(DragCaption)); break;
+      case "\"window-min\"": WindowState = FormWindowState.Minimized; break;
+      case "\"window-max\"": ToggleMaximize(); break;
+      case "\"window-close\"": BeginInvoke(new Action(Close)); break;
+      default: return false;
+    }
+    return true;
+  }
+}
+
+class NativeHost : TerminalFrame {
+  const string Origin = "https://app.dalbear.invalid/";
+  readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
+  readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+  readonly MenuStrip menu = new MenuStrip { Visible = false };
+  readonly ToolStripMenuItem lightTheme = new ToolStripMenuItem("일반") { Checked = true };
+  readonly ToolStripMenuItem darkTheme = new ToolStripMenuItem("다크");
+  readonly string root = AppDomain.CurrentDomain.BaseDirectory;
+  Process backend;
+  StreamWriter input;
+  IntPtr job;
+  bool shutdownComplete;
+  bool backendExited;
+  // In expanded mode the native menu occupies the top row instead of the WebView tab bar.
+  sealed class WindowLight : ToolStripButton {
+    readonly Color color;
+    readonly string symbol;
+    public WindowLight(string label, string mark, string fill, Action action) {
+      AccessibleName = ToolTipText = label; symbol = mark; color = ColorTranslator.FromHtml(fill);
+      AutoSize = false; Size = new Size(20, 20); Margin = Padding.Empty;
+      Click += delegate { action(); };
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+      float d = Math.Min(Width, Height) * .6f;
+      var g = e.Graphics;
+      var state = g.Save();
+      g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+      using (var brush = new SolidBrush(Pressed ? ControlPaint.Dark(color) : color))
+        g.FillEllipse(brush, (Width-d)/2, (Height-d)/2, d, d);
+      g.Restore(state);
+      if (Selected) TextRenderer.DrawText(g, symbol, Font, new Rectangle(Point.Empty, Size), Color.Black,
+        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+    }
+  }
+  const int QuakeId = 0x4d11;
+  [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr handle, int id, uint mods, uint key);
+  [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr handle, int id);
+  bool quakeEnabled;
+  Rectangle beforeQuake;
+  bool quakeVisible;
+  bool quakeMax;
+  void ToggleQuake() {
+    if (quakeVisible) {
+      Bounds = beforeQuake;
+      if (quakeMax) WindowState = FormWindowState.Maximized;
+      quakeVisible = false;
+      WindowState = FormWindowState.Minimized;
+    } else {
+      quakeMax = WindowState == FormWindowState.Maximized;
+      WindowState = FormWindowState.Normal;
+      beforeQuake = Bounds;
+      var screen = Screen.FromPoint(Cursor.Position).WorkingArea;
+      Bounds = new Rectangle(screen.Left, screen.Top, screen.Width, Math.Max(MinimumSize.Height,screen.Height*2/3));
+      Show(); Activate(); web.Focus(); quakeVisible = true;
+    }
+  }
+  protected override void WndProc(ref Message m) {
+    if (m.Msg == 0x312 && m.WParam.ToInt32() == QuakeId && !closing && Enabled) { ToggleQuake(); return; }
+    base.WndProc(ref m);
+  }
   async Task ConfigureFrame() {
     // Full-client DWM glass makes the GDI menu text transparent on some Windows themes.
     web.DefaultBackgroundColor = AppTheme.Background;
     await web.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
       "document.addEventListener('DOMContentLoaded',()=>document.documentElement.classList.add('native-frame'))");
-    customFrame = true;
-    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x37);
+    EnableCaption();
   }
   bool fatal;
   string backendError = "";
@@ -170,13 +213,18 @@ class NativeHost : Form {
           e.Handled = true;
           if (!e.IsUserInitiated || e.Uri != "about:blank" || closing) return;
           var wait = e.GetDeferral();
-          var popup = new Form { Width = 960, Height = 600, MinimumSize = new Size(420, 260), Icon = Icon, Text = "dalbearXterm" };
+          var popup = new TerminalFrame { Width = 960, Height = 600, MinimumSize = new Size(420, 260), Icon = Icon, Text = "dalbearXterm" };
           var pane = new WebView2 { Dock = DockStyle.Fill };
           popup.Controls.Add(pane);
           try {
             popup.Show(this);
             await pane.EnsureCoreWebView2Async(environment);
             var child = pane.CoreWebView2;
+            AppTheme.Apply(popup);
+            child.WebMessageReceived += (s, a) => {
+              if (a.WebMessageAsJson == "\"caption-ready\"") popup.EnableCaption();
+              else popup.CaptionAction(a.WebMessageAsJson);
+            };
             child.SetVirtualHostNameToFolderMapping("app.dalbear.invalid", Path.Combine(root, "web"), CoreWebView2HostResourceAccessKind.DenyCors);
             child.Settings.AreHostObjectsAllowed = false;
             child.Settings.AreDevToolsEnabled = false;
@@ -200,10 +248,7 @@ class NativeHost : Form {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
-          if (customFrame && message == "\"window-drag\"") { BeginInvoke(new Action(DragCaption)); return; }
-          if (customFrame && message == "\"window-min\"") { WindowState = FormWindowState.Minimized; return; }
-          if (customFrame && message == "\"window-max\"") { ToggleMaximize(); return; }
-          if (customFrame && message == "\"window-close\"") { BeginInvoke(new Action(Close)); return; }
+          if (CaptionAction(message)) return;
           if (message == "\"menu-hide\"" || message == "\"menu-show\"") { menu.Visible = message == "\"menu-show\""; return; }
           if (Encoding.UTF8.GetByteCount(message) > 4 * 1024 * 1024) {
             var text = message.StartsWith("\"", StringComparison.Ordinal) ? e.TryGetWebMessageAsString() : message;
@@ -233,7 +278,7 @@ class NativeHost : Form {
         if (!closing) { closing = true; menu.Enabled = false; web.Enabled = false; Text = "dalbearXterm · 연결 정리 중"; Send("{\"kind\":\"invoke\",\"action\":\"shutdown\",\"requestId\":-1}"); }
       }
     };
-    FormClosed += delegate { if (job != IntPtr.Zero) CloseHandle(job); web.Dispose(); if (input != null) input.Dispose(); if (backend != null) backend.Dispose(); };
+    FormClosed += delegate { if (quakeEnabled) UnregisterHotKey(Handle,QuakeId); if (job != IntPtr.Zero) CloseHandle(job); web.Dispose(); if (input != null) input.Dispose(); if (backend != null) backend.Dispose(); };
     AppTheme.Apply(this);
   }
   void ApplyWebTheme() {
@@ -271,6 +316,24 @@ class NativeHost : Form {
     item.Click += delegate { if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "menu", action = action })); };
     parent.DropDownItems.Add(item);
   }
+  DateTime lastRestart=DateTime.MinValue;
+  void BackendStopped(Process stopped) {
+    if (backend!=stopped || shutdownComplete || IsDisposed) return;
+    backendExited=true;
+    if(transfers.Count>0) TransferProgress(null);
+    if (closing || fatal) { Close(); return; }
+    web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {kind="backend-reset",ready=false}));
+    if ((DateTime.UtcNow-lastRestart).TotalSeconds<30) {
+      AppTheme.ShowMessage(this,"통신 프로세스가 반복 종료되었습니다. 작업 내용을 복사한 후 앱을 다시 실행하세요.","연결 종료");
+      return;
+    }
+    lastRestart=DateTime.UtcNow;
+    if (job!=IntPtr.Zero) { CloseHandle(job); job=IntPtr.Zero; }
+    stopped.Dispose(); backendError="";
+    try { StartBackend(); backendExited=false; }
+    catch(Exception e) { backendExited=true; backendError=e.Message; }
+    web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {kind="backend-reset",ready=!backendExited}));
+  }
   void StartBackend() {
     job = CreateJobObject(IntPtr.Zero, null);
     if (job == IntPtr.Zero) throw new Win32Exception();
@@ -281,14 +344,15 @@ class NativeHost : Form {
       UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
       StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = new UTF8Encoding(false)
     } };
+    var currentBackend=backend;
     backend.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
       if (e.Data == null || IsDisposed) return;
-      BeginInvoke(new Action(delegate { Receive(e.Data); }));
+      BeginInvoke(new Action(delegate { if (backend==currentBackend) Receive(e.Data); }));
     };
     backend.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) { backendError += e.Data + "\n"; if (backendError.Length > 3000) backendError = backendError.Substring(backendError.Length - 3000); } };
     backend.Exited += delegate {
       if (IsDisposed || shutdownComplete) return;
-      BeginInvoke(new Action(delegate { backendExited = true; if (!closing && !fatal) AppTheme.ShowMessage(this, "통신 프로세스가 종료되었습니다.\n" + backendError, "연결 종료", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }));
+      BeginInvoke(new Action(delegate { BackendStopped(currentBackend); }));
     };
     backend.Start();
     if (!AssignProcessToJobObject(job, backend.Handle)) { backend.Kill(); throw new Win32Exception(); }
@@ -309,7 +373,20 @@ class NativeHost : Form {
     if (request == null || !request.TryGetValue("requestId", out id) || !(id is int) || !request.TryGetValue("action", out action)) return;
     try {
       Func<string> operation;
-      if (Equals(action, "clipboard-read")) {
+      if (Equals(action,"quake")) {
+        bool enable = request.TryGetValue("body",out body) && Equals(body,true);
+        if (enable && !quakeEnabled && !RegisterHotKey(Handle,QuakeId,0x4002,0xC0)) throw new InvalidOperationException("Ctrl+백틱을 다른 앱이 사용하고 있습니다.");
+        if (!enable && quakeEnabled) UnregisterHotKey(Handle,QuakeId);
+        quakeEnabled=enable;
+        operation=()=>enable?"on":"off";
+      } else if (Equals(action,"reveal") && request.TryGetValue("body",out body) && body is string) {
+        var path=(string)body;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:[\\/]") || path.Contains("\"") || path.IndexOfAny(Path.GetInvalidPathChars())>=0)
+          throw new InvalidOperationException("로컬 절대 경로가 필요합니다.");
+        path=Path.GetFullPath(path);
+        if (!File.Exists(path) && !Directory.Exists(path)) throw new InvalidOperationException("경로를 찾을 수 없습니다.");
+        operation=()=>{ Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+path+"\""){UseShellExecute=false}); return null; };
+      } else if (Equals(action, "clipboard-read")) {
         operation = () => Clipboard.GetText(TextDataFormat.UnicodeText);
       } else if (Equals(action, "clipboard-write") && request.TryGetValue("body", out body) && body is string) {
         var text = (string)body;
@@ -332,11 +409,42 @@ class NativeHost : Form {
     }
   }
   string Option(Dictionary<string, object> options, string name) { object value; return options.TryGetValue(name, out value) ? Convert.ToString(value) : ""; }
+  [ComImport, Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
+  class TaskbarObject {}
+  [ComImport, Guid("EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  interface ITaskbarList3 {
+    void HrInit(); void AddTab(IntPtr w); void DeleteTab(IntPtr w); void ActivateTab(IntPtr w);
+    void SetActiveAlt(IntPtr w); void MarkFullscreenWindow(IntPtr w,bool full);
+    void SetProgressValue(IntPtr w,ulong value,ulong total); void SetProgressState(IntPtr w,uint state);
+  }
+  ITaskbarList3 progressBar;
+  readonly Dictionary<string,double> transfers=new Dictionary<string,double>();
+  void TransferProgress(Dictionary<string,object> data) {
+    try {
+      if(data==null) transfers.Clear();
+      else {
+        string key=Convert.ToString(data["transferId"]);
+        if(Equals(data["state"],"running")) transfers[key]=Math.Min(1,Convert.ToDouble(data["bytes"])/Math.Max(1,Convert.ToDouble(data["total"])));
+        else transfers.Remove(key);
+      }
+      if(progressBar==null) { progressBar=(ITaskbarList3)new TaskbarObject(); progressBar.HrInit(); }
+      if(transfers.Count==0) progressBar.SetProgressState(Handle,0);
+      else {
+        double sum=0; foreach(double v in transfers.Values) sum+=v;
+        progressBar.SetProgressState(Handle,2);
+        progressBar.SetProgressValue(Handle,(ulong)(1000*sum/transfers.Count),1000);
+      }
+    } catch(Exception e) when (e is COMException || e is InvalidCastException || e is TypeLoadException) {
+      // Optional shell integration must never block transfers or app shutdown.
+      progressBar=null;
+    }
+  }
   void Receive(string message) {
     if (IsDisposed) return;
     try {
       var body = json.Deserialize<Dictionary<string, object>>(message);
       var kind = Convert.ToString(body["kind"]);
+      if(kind=="event" && body["event"] is Dictionary<string,object> transfer && Equals(transfer["type"],"transfer")) TransferProgress(transfer);
       if (kind == "theme") {
         AppTheme.Set(Convert.ToString(body["theme"])); ApplyWebTheme();
         if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(message);

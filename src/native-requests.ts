@@ -37,7 +37,7 @@ export class NativeRequests {
     if (data.ok) this.take(data.requestId)?.resolve(data.value);
     else this.fail(data.requestId, new Error(data.error));
   }
-  close() {
-    for (const id of this.pending.keys()) this.fail(id, new Error('터미널 창이 종료되었습니다.'));
+  close(message = "터미널 창이 종료되었습니다.") {
+    for (const id of this.pending.keys()) this.fail(id, new Error(message));
   }
 }

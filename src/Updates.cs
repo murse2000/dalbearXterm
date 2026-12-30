@@ -68,6 +68,7 @@ sealed class UpdateDialog : Form {
     status.Text = "다운로드 대기 중"; layout.Controls.Add(status); layout.Controls.Add(progress);
     var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) }; buttons.Controls.Add(primary); buttons.Controls.Add(later); layout.Controls.Add(buttons); Controls.Add(layout);
     ActiveControl = later;
+    AppTheme.Sheet(this);
     AppTheme.Apply(this);
     later.Click += delegate { Close(); };
     FormClosing += delegate { cancellation.Cancel(); };

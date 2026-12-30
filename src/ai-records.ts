@@ -6,10 +6,12 @@ interface Item {
 }
 interface Checkpoint { name: string; time: string; note: string; tabs: string[]; lastRecordId?: string }
 const key = 'dalbear.ai.records.v1';
-const clean = (text: string) => /password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization\s*:|bearer\s+\S|cookie\s*:|private key|비밀번호|암호|(?:pwd|credential|auth|connectionstring)\s*[:=]|(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:https?|ssh):\/\/[^/\s]+@/i.test(text)
+export const clean = (text: string) => /password|passwd|passphrase|secret|token|api[_-]?key|access[_-]?key|authorization\s*:|bearer\s+\S|cookie\s*:|private key|비밀번호|암호|(?:pwd|credential|auth|connectionstring)\s*[:=]|(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16}|eyJ[\w-]+\.[\w-]+\.[\w-]+|(?:https?|ssh):\/\/[^/\s]+@/i.test(text)
   ? '[민감 정보 생략]' : text;
 
 export class Records {
+  list() { return this.entries.slice(); }
+  checkpoints() { return this.points.slice(); }
   private entries: Item[] = [];
   private points: Checkpoint[] = [];
   private persist = false;

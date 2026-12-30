@@ -113,7 +113,8 @@ pub(super) async fn local(
     }
     let mut reader = pair.master.try_clone_reader()?;
     let writer = pair.master.take_writer()?;
-    let job = shell_job()?;
+    let job = Arc::new(shell_job()?);
+    let _ = session.job.set(Arc::downgrade(&job));
     let mut child = pair.slave.spawn_command(command)?;
     let assigned = child.as_raw_handle().is_some_and(|handle| unsafe {
         windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(

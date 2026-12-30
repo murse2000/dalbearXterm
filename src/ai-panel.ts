@@ -1,3 +1,4 @@
+import { checkRole } from './desk-model';
 export interface AiRequest {
   clientId?: string;
   clientLabel?: string;
@@ -137,6 +138,10 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
       if (!enabled) { shared.textContent = ''; shared.hidden = true; draft.value = ''; clearHistory(); for (const id of cards.keys()) remove(id); }
     } finally { power.disabled = approveAll.disabled = approveActions.disabled = watchAll.disabled = false; }
   }
+  window.addEventListener('backend-reset',e=>{
+    if((e as CustomEvent).detail)void run(()=>changeMode(()=>api.status()));
+    else {for(const id of cards.keys())remove(id); shared.hidden=true;command='';}
+  });
   toggle.hidden = false;
   const autoHide = find<HTMLInputElement>('ai-autohide');
   autoHide.checked = localStorage.getItem('ai.autohide') === 'true';
@@ -164,7 +169,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     startupError.hidden = true;
     startupDialog.showModal();
   }); };
-  find('ai-startup-cancel').onclick = () => startupDialog.close();
+  find('ai-startup-close').onclick = find('ai-startup-cancel').onclick = () => startupDialog.close();
   find<HTMLFormElement>('ai-startup-form').onsubmit = async event => {
     event.preventDefault();
     startupSave.disabled = true;
@@ -208,7 +213,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     card.className = 'ai-request'; card.dataset.requestId = request.id;
     const heading = document.createElement('strong'); heading.textContent = aiLabels[request.action] ?? request.action;
     let prepared: ReturnType<typeof prepare>;
-    try { prepared = prepare(request); }
+    try { checkRole(request.clientId,request.action); prepared = prepare(request); }
     catch (error) { void run(async () => { await api.resolve(request.id, false, (error as Error).message); }); return; }
     const batch = request.action === 'send_batch';
     const send = isAiSend(request.action);
@@ -216,6 +221,16 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
     const text = batch ? request.value.replace(/\r\n?/g, '\n') : request.value;
     detail.textContent = [request.clientLabel, [prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? text].filter(Boolean).join('\n');
+    if(send && detail.textContent){
+      const content=prepared.preview??text;
+      const intent=/\b(remove-item|rm|del|rmdir|erase)\b/i.test(content)?'삭제 가능성':
+        /\b(set-content|out-file|copy-item|move-item|mkdir|touch)\b|>>?/.test(content)?'파일 변경 가능성':
+        /\b(test|pytest|jest|vitest|ctest)\b/i.test(content)?'테스트 실행':
+        /\b(build|cmake|make|cargo check)\b/i.test(content)?'빌드·검사':'터미널 입력·실행';
+      detail.textContent+='\n예상 작업 · '+intent;
+      const paths=content.match(/(?:[A-Za-z]:[\\/]|\.{0,2}\/)[^\s"'|;]+/g);
+      if(paths)detail.textContent+='\n경로 후보 · '+paths.slice(0,6).join(', ');
+    }
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
     const reject = document.createElement('button'); reject.textContent = '거절';
@@ -238,6 +253,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
             card.querySelector('.ai-actions')?.remove();
             if (!cards.has(request.id)) { requests.append(card); cards.set(request.id, card); }
           }
+          checkRole(request.clientId,request.action);
           const result = await prepared.execute();
           const { message, output, exitCode, truncated } = typeof result === 'string' ? { message: result, output: undefined } : result;
           if ((send || request.immediate) && enabled && !['list_jobs', 'wait_for_job', 'get_job_output', 'list_tabs', 'get_terminal_state', 'set_task_status', 'get_context', 'list_events', 'get_workflow_status'].includes(request.action)) {

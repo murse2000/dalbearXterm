@@ -122,6 +122,13 @@ async function freePort() {
           await page.waitForFunction(() => document.querySelector('#pop-terminal').textContent === '↙', null, { timeout: 5000 });
           assert.equal(await visiblePanes.count(), 1);
           const popState = await popPane.evaluate(n => ({ visible: n.clientWidth, url: n.ownerDocument.URL, title: n.ownerDocument.title, display: getComputedStyle(n).display }));
+          await page.waitForFunction(n=>n.ownerDocument.querySelectorAll('.pop-caption .window-actions button').length===3,popPane,{timeout:5000});
+          assert.equal(await popPane.evaluate(n=>n.ownerDocument.querySelector('.pop-caption').offsetHeight),30);
+          const widthBefore=await popPane.evaluate(n=>n.ownerDocument.documentElement.clientWidth);
+          await popPane.evaluate(n=>n.ownerDocument.getElementById('window-max').click());
+          await page.waitForFunction(({n,w})=>n.ownerDocument.documentElement.clientWidth!==w,{n:popPane,w:widthBefore},{timeout:5000});
+          await popPane.evaluate(n=>n.ownerDocument.getElementById('window-max').click());
+          await page.waitForFunction(({n,w})=>n.ownerDocument.documentElement.clientWidth===w,{n:popPane,w:widthBefore},{timeout:5000});
           assert.ok(popState.visible > 100 && popState.display === 'flex', JSON.stringify(popState));
           await popPane.evaluate(n => {
             n.querySelector('.session-toolbar button[title*="송신"]')?.click();
@@ -267,7 +274,7 @@ async function freePort() {
         await page.locator('.sendbar input').fill('DALBEAR_HOME_SSH_OK'); await page.locator('.sendbar button').click(); await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_HOME_SSH_OK'));
         await page.locator('.session-toolbar').getByRole('button', { name: 'SFTP', exact: true }).click(); await page.waitForSelector('.file-name');
         assert.ok((await page.locator('#file-list').innerText()).includes('remote.txt'));
-        await selectTheme('dark'); assert.equal(await page.locator('#files-panel').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(32, 40, 51)');
+        await selectTheme('dark'); assert.equal(await page.locator('#files-panel').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(50, 50, 55)');
         await page.screenshot({ path: path.join(root, 'theme-dark-sftp.png') }); await selectTheme('light'); await page.locator('#files-close').click();
         await page.getByRole('button', { name: 'HEX', exact: true }).click(); await page.waitForFunction(() => /^00000000  /.test(document.querySelector('.hex-view').textContent)); await page.getByRole('button', { name: 'HEX', exact: true }).click();
         await page.locator('#new-local').click(); await page.waitForFunction(() => document.querySelector('#session-count').textContent.includes('2'));

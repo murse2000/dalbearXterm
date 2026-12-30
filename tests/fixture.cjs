@@ -8,8 +8,21 @@ const { STATUS_CODE } = utils.sftp;
 async function createFixture(root, options = {}) {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
   const clients = new Set();
+  let reverse;
+
   const server = new Server({ hostKeys: [privateKey] }, client => {
     clients.add(client); client.on('error', () => {}); client.on('close', () => clients.delete(client));
+    client.on('request',(accept,reject,name,info)=>{
+      if(!options.reverse || info.bindAddr!=='127.0.0.1')return reject?.();
+      if(name==='tcpip-forward'){
+        reverse=()=>new Promise((resolve,reject)=>client.forwardOut(info.bindAddr,info.bindPort,'127.0.0.1',34567,(err,ch)=>err?reject(err):resolve(ch)));
+        accept();
+      }else if(name==='cancel-tcpip-forward'){reverse=undefined;accept();}else reject?.();
+    });
+    client.on('tcpip', (accept,reject,info)=>{
+      if(info.destIP!=='127.0.0.1'||info.destPort!==12345)return reject();
+      const ch=accept();ch.on('error',()=>{});ch.pipe(ch);
+    });
     client.on('authentication', context => {
       const key = options.clientKey;
       const validKey = key && context.method === 'publickey' && context.key.data.equals(key.getPublicSSH())
@@ -37,6 +50,19 @@ async function createFixture(root, options = {}) {
       });
       session.on('sftp', accept => {
         const stream = accept();
+        // ssh2's test server emits an empty extension list even with EXTENDED registered.
+        if(options.posixRename){
+          const protocol=Object.create(stream._protocol);
+          const original=stream._protocol;
+          protocol.channelData=(id,data)=>{
+            if(data.length===9 && data[4]===2){
+              data=Buffer.concat([data,Buffer.from([0,0,0,24]),Buffer.from('posix-rename@openssh.com'),Buffer.from([0,0,0,1,49])]);
+              data.writeUInt32BE(data.length-4);
+            }
+            return original.channelData(id,data);
+          };
+          stream._protocol=protocol;
+        }
         const handles = new Map(); let nextHandle = 0;
         const local = remote => {
           const resolved = path.resolve(root, `.${remote.startsWith('/') ? remote : '/' + remote}`);
@@ -51,10 +77,11 @@ async function createFixture(root, options = {}) {
           stream.name(request, [{ filename: relative, longname: relative, attrs: attrs(file) }]);
         }));
         for (const event of ['STAT', 'LSTAT']) stream.on(event, wrap((request, remote) => stream.attrs(request, attrs(local(remote)))));
+        stream.on('SETSTAT',wrap(request=>stream.status(request, STATUS_CODE.OK)));
         stream.on('MKDIR', wrap((request, remote) => { fs.mkdirSync(local(remote)); stream.status(request, STATUS_CODE.OK); }));
         stream.on('OPENDIR', wrap((request, remote) => { const handle = Buffer.alloc(4); handle.writeUInt32BE(++nextHandle); handles.set(nextHandle, { names: fs.readdirSync(local(remote)), directory: local(remote), sent: false }); stream.handle(request, handle); }));
         stream.on('READDIR', wrap((request, handle) => { const entry = handles.get(handle.readUInt32BE()); if (entry.sent) stream.status(request, STATUS_CODE.EOF); else { entry.sent = true; stream.name(request, entry.names.map(name => ({ filename: name, longname: name, attrs: attrs(path.join(entry.directory, name)) }))); } }));
-        stream.on('OPEN', wrap((request, remote, flags) => { const handle = Buffer.alloc(4); handle.writeUInt32BE(++nextHandle); const fd = fs.openSync(local(remote), utils.sftp.flagsToString(flags)); handles.set(nextHandle, { fd }); stream.handle(request, handle); }));
+        stream.on('OPEN', wrap((request, remote, flags) => { const handle = Buffer.alloc(4); handle.writeUInt32BE(++nextHandle); const fd = fs.openSync(local(remote), flags===42?'wx':utils.sftp.flagsToString(flags)); handles.set(nextHandle, { fd }); stream.handle(request, handle); }));
         stream.on('FSTAT', wrap((request, handle) => { const entry = handles.get(handle.readUInt32BE()); const stats = fs.fstatSync(entry.fd); stream.attrs(request, { mode: stats.mode, uid: 0, gid: 0, size: stats.size, atime: 0, mtime: 0 }); }));
         stream.on('READ', wrap((request, handle, offset, length) => { const data = Buffer.alloc(Math.min(length, 32768)); const count = fs.readSync(handles.get(handle.readUInt32BE()).fd, data, 0, data.length, offset); if (count) stream.data(request, data.subarray(0, count)); else stream.status(request, STATUS_CODE.EOF); }));
         stream.on('WRITE', wrap((request, handle, offset, data) => { fs.writeSync(handles.get(handle.readUInt32BE()).fd, data, 0, data.length, offset); stream.status(request, STATUS_CODE.OK); }));
@@ -72,6 +99,6 @@ async function createFixture(root, options = {}) {
   });
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const fingerprint = `SHA256:${createHash('sha256').update(utils.parseKey(privateKey).getPublicSSH()).digest('base64').replace(/=+$/, '')}`;
-  return { port: server.address().port, fingerprint, close: async () => { for (const client of clients) client.end(); await new Promise(resolve => server.close(resolve)); } };
+  return { reverse:()=>reverse(),port: server.address().port, fingerprint, close: async () => { for (const client of clients) client.end(); await new Promise(resolve => server.close(resolve)); } };
 }
 module.exports = { createFixture };

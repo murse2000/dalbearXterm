@@ -48,6 +48,18 @@ function alive(pid) {
     for (let i = 0; i < 30 && alive(tab.pid); i++) await delay(100);
     assert.ok(!alive(tab.pid), 'Child still running after disconnect: ' + tab.pid);
   }
+  const isolated = await openTab(dir);
+  const other = await openTab(dir);
+  const entry = (await invoke('process-snapshot',{})).rows.find(r=>r.pid===isolated.pid);
+  assert.equal(entry.tab,isolated.id);
+  const target={id:isolated.id,pid:entry.pid,start:entry.start};
+  await assert.rejects(invoke('child-stop',{...target,id:other.id}));
+  await assert.rejects(invoke('child-stop',{...target,start:'1'}));
+  assert.ok(alive(entry.pid));
+  await invoke('child-stop',target);
+  for(let i=0;i<30&&alive(entry.pid);i++)await delay(100);
+  assert.ok(!alive(entry.pid)&&alive(other.pid));
+  for(const t of [isolated,other])await invoke('disconnect',{id:t.id});
   const cycles = Number(process.env.DALBEAR_CHILD_CYCLES ?? 0);
   for (let i = 0; i < cycles; i++) {
     const tab = await openTab(dir);

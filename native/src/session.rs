@@ -31,6 +31,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 mod local;
 mod serial;
+mod tools;
 use local::local;
 use serial::run_serial;
 
@@ -43,6 +44,8 @@ pub enum Operation {
 
 pub struct Session {
     pub shell_pid: OnceLock<u32>,
+    job: OnceLock<std::sync::Weak<std::os::windows::io::OwnedHandle>>,
+    tunnels: Arc<tools::Tunnels>,
     pub id: String,
     pub stop: CancellationToken,
     pub done: CancellationToken,
@@ -64,6 +67,8 @@ impl Session {
         (
             Arc::new(Self {
                 shell_pid: OnceLock::new(),
+                job: OnceLock::new(),
+                tunnels: Arc::default(),
                 id,
                 tx,
                 stop: CancellationToken::new(),
@@ -94,14 +99,14 @@ impl Session {
         );
     }
 
-    pub fn start_log(&self, path: &Path) -> Result<()> {
+    pub fn start_log(&self, path: &Path, limit:u64, daily:bool, keep:usize) -> Result<()> {
         let mut log = self.log.lock().unwrap();
         ensure!(
             !self.stop.is_cancelled() && self.connected.load(Relaxed),
             "연결된 세션이 아닙니다."
         );
         ensure!(log.is_none(), "이미 로그를 저장 중입니다.");
-        *log = Some(SessionLog::open(path).context("로그 파일을 만들지 못했습니다.")?);
+        *log = Some(SessionLog::open(path,limit,daily,keep).context("로그 파일을 만들지 못했습니다.")?);
         self.log_event(true, &path.to_string_lossy());
         Ok(())
     }
@@ -295,6 +300,7 @@ pub async fn run(
     };
     session.connected.store(false, Relaxed);
     session.stop.cancel();
+    session.tunnels.cancel_all();
     let log = session.stop_log();
     if let Err(error) = &log {
         let _ = session.log_error.set(format!("로그 파일 마무리에 실패했습니다. {error}"));
@@ -324,12 +330,18 @@ fn connected(session: &Session, ready: oneshot::Sender<Result<()>>) {
 }
 
 struct HostCheck {
+    tunnels: Arc<tools::Tunnels>,
     app: Arc<App>,
     host: String,
     port: u16,
 }
 impl client::Handler for HostCheck {
     type Error = anyhow::Error;
+    async fn server_channel_open_forwarded_tcpip(&mut self, channel: russh::Channel<client::Msg>,
+        address: &str, port: u32, _: &str, _: u32, reply: client::ChannelOpenHandle, _: &mut client::Session) -> Result<()> {
+        self.tunnels.forward(channel, address, port, reply).await;
+        Ok(())
+    }
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool> {
         let fingerprint = key.public_key().fingerprint(HashAlg::Sha256).to_string();
         let previous = self
@@ -399,6 +411,7 @@ async fn ssh(
             config,
             (host, port),
             HostCheck {
+                tunnels: session.tunnels.clone(),
                 app,
                 host: host.to_owned(),
                 port,
@@ -443,7 +456,9 @@ async fn ssh(
             _ = session.stop.cancelled() => break,
             message = channel.wait() => match message {
                 Some(ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. }) => session.output(&data, true).await,
-                Some(ChannelMsg::Close | ChannelMsg::Eof) | None => break,
+                Some(ChannelMsg::Close | ChannelMsg::Eof) => break,
+                None if !session.stop.is_cancelled() => bail!("SSH 전송 연결이 끊어졌습니다."),
+                None => break,
                 _ => {},
             },
             Some((op, reply, _)) = rx.recv() => {

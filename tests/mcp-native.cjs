@@ -370,6 +370,16 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
     const other = new Client({ name: 'second-agent', version: '1.0.0' });
     await other.connect(new StdioClientTransport({ command: path.join(path.dirname(appExe), 'dalbear-backend.exe'), args: ['--mcp'], env: { DALBEAR_TEST_DATA: settings } }));
     try {
+      await page.locator('#desk-open').click();
+      await page.locator('#dx-draft').fill('HANDOFF_두번째_클라이언트');
+      await page.evaluate(()=>{ window.previousConfirm=window.confirm;window.confirm=()=>true; });
+      await page.locator('#desk').getByText('MCP 공유',{exact:true}).click();
+      await page.locator('#desk footer').filter({hasText:'read_shared_output'}).waitFor({timeout:5000});
+      await page.evaluate(()=>{window.confirm=window.previousConfirm;delete window.previousConfirm;});
+      assert.match((await result(other.callTool({name:'read_shared_output',arguments:{}}))).text,/HANDOFF_두번째/);
+      await page.locator('#desk').getByText('공유 지우기',{exact:true}).click();
+      await page.locator('#desk footer').filter({hasText:'지웠습니다'}).waitFor();
+      await page.locator('#dx-close').click();
       await page.locator('#ai-pages [data-page=monitor]').click();
       const choose = name => page.locator('#monitor-clients label').filter({ hasText: name }).locator('select');
       await choose('dalbear-mcp-test').selectOption(firstLocal.tabId);

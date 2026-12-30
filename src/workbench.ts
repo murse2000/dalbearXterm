@@ -29,7 +29,21 @@ export function detach(id: string, label: string, pane: HTMLElement, returned: (
     style.rel = 'stylesheet'; style.href = link.href; doc.head.append(style);
   }
   doc.body.className = 'detached';
-  doc.body.append(pane);
+  const handle=doc.createElement('button');
+  handle.draggable=true;handle.textContent='↙ '+label;handle.title='클릭하거나 원래 창 탭 줄로 끌어 합치기';
+  handle.onclick=()=>win.close();
+  handle.ondragstart=e=>e.dataTransfer?.setData('application/x-dalbear-tab',id);
+  const caption=doc.createElement('header');
+  caption.className='pop-caption';
+  const bridge=(win as Window & {chrome?:{webview?:{postMessage(value:string):void}}}).chrome?.webview;
+  if(bridge && document.documentElement.classList.contains('native-frame')){
+    const lights=document.querySelector<HTMLElement>('.window-actions')!.cloneNode(true) as HTMLElement;
+    for(const button of lights.querySelectorAll('button'))button.onclick=()=>bridge.postMessage(button.id);
+    caption.append(lights);
+    caption.onmousedown=e=>{if(e.button===0 && e.target===caption)bridge.postMessage('window-drag');};
+    bridge.postMessage('caption-ready');
+  }
+  caption.append(handle);doc.body.append(caption,pane);
   pane.hidden = false;
   // 창을 닫아도 원래 PTY와 xterm 버퍼를 그대로 유지한다.
   const timer = setInterval(() => {
@@ -54,6 +68,12 @@ export function syncNativeMenu(): void {
 }
 
 export function mountWorkbench(changed: () => void) {
+  const bar=document.querySelector<HTMLElement>('.workspace-bar')!;
+  bar.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('application/x-dalbear-tab'))e.preventDefault();});
+  bar.addEventListener('drop',e=>{
+    const id=e.dataTransfer?.getData('application/x-dalbear-tab');
+    if(id && popups.has(id)){e.preventDefault();popup(id)?.close();}
+  });
   el('notice-clear').onclick = () => el('notice-items').replaceChildren();
   el('notice-center').addEventListener('toggle', () => el('notifications').classList.remove('unread'));
   window.addEventListener('update-state', e => {

@@ -146,6 +146,13 @@ impl App {
             }
             "seal-environment" => Ok(json!(environment::seal(string(&body, "value", 1, 4096)?)?)),
             "open-environment" => Ok(json!(environment::open(string(&body, "value", 1, 32768)?)?)),
+            "ssh-config" => {
+                let home = std::env::var_os("USERPROFILE").context("사용자 폴더 없음")?;
+                let path = std::path::PathBuf::from(&home).join(".ssh").join("config");
+                ensure!(tokio::fs::metadata(&path).await?.len()<=524288,"SSH 설정 파일이 너무 큽니다.");
+                let text=tokio::fs::read_to_string(path).await?;
+                Ok(json!({"home":home.to_string_lossy(),"text":text}))
+            }
             "ports" => tokio::task::spawn_blocking(session::ports).await?,
             "process-snapshot" => {
                 let roots = self.sessions.lock().unwrap().iter()
@@ -243,6 +250,7 @@ impl App {
                 }
                 let entry = self.entry(id)?;
                 match action {
+                    "child-stop" | "tunnel" | "remote-editor" => return entry.tools(action, &body).await,
                     "ssh-exec" => return entry.exec(
                         string(&body, "command", 1, 4096)?,
                         number(&body, "timeoutMs", 1, 60000)? as u64,
@@ -289,7 +297,8 @@ impl App {
                         let date = chrono::Utc::now().format("%Y-%m-%dT%H-%M-%S%.3fZ");
                         let path = self.dialog("save", json!({"title":"원본 수신 로그 저장", "name":format!("{date}.bin")})).await?;
                         if let Some(path) = path.as_str() {
-                            entry.start_log(std::path::Path::new(path))?;
+                            let limit=body["mib"].as_u64().filter(|n|(1..=4096).contains(n)).map_or(u64::MAX,|n|n*1048576);
+                            entry.start_log(std::path::Path::new(path),limit,body["daily"]==true,body["keep"].as_u64().filter(|n|(1..=64).contains(n)).unwrap_or_default() as usize)?;
                         }
                         return Ok(path);
                     }

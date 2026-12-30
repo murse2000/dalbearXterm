@@ -104,12 +104,13 @@ export class Stream {
   events(after = 0) { return this.alerts.filter(e => e.id > after).slice(0, 6); }
   latest() { return this.alerts.slice(-6); }
   context(client: string, after = this.cursors.get(client) ?? 0) {
+    const limit = typeof localStorage === "undefined" ? 3500 : Math.min(3500,Math.max(256,Number(localStorage.getItem("dx.context"))||3500));
     const fresh = this.lines.filter(l => l.id > after);
     const lines: string[] = [];
     let original = 0, size = 0;
     for (const line of fresh.slice().reverse()) {
       const text = line.text + (line.count > 1 ? ' ×' + line.count : '');
-      if (size + text.length > 3500 || lines.length === 50) break;
+      if (size + text.length > limit || lines.length === 50) break;
       lines.unshift(text);
       original += line.text.length * line.count;
       size += text.length;
