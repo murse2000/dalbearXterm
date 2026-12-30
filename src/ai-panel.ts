@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { checkRole } from './desk-model';
 export interface AiRequest {
   clientId?: string;
@@ -11,6 +12,7 @@ export interface AiRequest {
   immediate: boolean;
   approvedAction: boolean;
   expires: number;
+  resultWaitMs?: number | null;
 }
 
 export interface AiStartup { enabled: boolean; approveAllSends: boolean; approveAllActions: boolean; shareAllOutput: boolean }
@@ -104,24 +106,29 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     panel.hidden = !show;
     toggle.setAttribute('aria-expanded', String(show));
   }
+  function renderStatus() {
+    power.textContent = tr(enabled ? 'MCP 끄기' : 'MCP 켜기');
+    status.textContent = enabled ? [tr('MCP 연결 허용'), tr('전송') + ' · ' + tr(approveAllSends ? '전체' : '개별'),
+      tr('앱 조작') + ' · ' + tr(approveAllActions ? '전체' : '개별')].join(' · ') : tr('MCP 꺼짐');
+  }
+  window.addEventListener('languagechange-ui', renderStatus);
   function update(answer: AiStatus) {
     enabled = answer.enabled;
     approveAllSends = answer.approveAllSends;
     approveAllActions = answer.approveAllActions;
     shareAllOutput = answer.shareAllOutput;
     command = answer.command;
-    power.textContent = enabled ? 'MCP 끄기' : 'MCP 켜기';
+    renderStatus();
     approveAll.hidden = approveActions.hidden = !enabled;
     approveActions.setAttribute('aria-pressed', String(approveAllActions));
     approveAll.setAttribute('aria-pressed', String(approveAllSends));
     watchAll.setAttribute('aria-pressed', String(shareAllOutput));
-    status.textContent = enabled ? `MCP 연결 허용 중 · 전송 ${approveAllSends ? '전체' : '개별'} 승인 · 앱 조작 ${approveAllActions ? '전체' : '개별'} 승인` : 'MCP 꺼짐';
     find('ai-sharing').hidden = !enabled;
     toggle.classList.toggle('ai-online', enabled);
     onStatus(answer);
   }
   async function run(action: () => Promise<void>) {
-    try { await action(); } catch (error) { status.textContent = (error as Error).message; }
+    try { await action(); } catch (error) { status.textContent = tr((error as Error).message); }
   }
   function remove(id: string) {
     cards.get(id)?.remove(); cards.delete(id);
@@ -177,9 +184,9 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     try {
       await api.saveStartup({ enabled: startupEnable.checked, approveAllSends: startupSends.checked, approveAllActions: startupActions.checked, shareAllOutput: startupOutput.checked });
       startupDialog.close();
-      status.textContent = '다음 앱 실행부터 시작 설정을 적용합니다.';
+      status.textContent = tr('다음 앱 실행부터 시작 설정을 적용합니다.');
     } catch (error) {
-      startupError.textContent = (error as Error).message;
+      startupError.textContent = tr((error as Error).message);
       startupError.hidden = false;
     } finally { startupSave.disabled = false; }
   };
@@ -191,7 +198,7 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
   config.onclick = () => { void run(async () => {
     if (!command) command = (await api.status()).command;
     await navigator.clipboard.writeText(JSON.stringify({ mcpServers: { dalbearXterm: { command, args: ['--mcp'] } } }, null, 2));
-    status.textContent = 'MCP 연결 설정을 복사했습니다.';
+    status.textContent = tr('MCP 연결 설정을 복사했습니다.');
   }); };
   let title = '';
   find('ai-capture').onclick = () => { void run(async () => {
@@ -200,55 +207,55 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     draft.focus();
   }); };
   share.onclick = () => { void run(async () => {
-    if (!title || !draft.value.trim()) throw new Error('터미널 출력을 선택한 뒤 가져오세요.');
+    if (!title || !draft.value.trim()) throw new Error(tr('터미널 출력을 선택한 뒤 가져오세요.'));
     await api.share({ title, text: draft.value });
     shared.textContent = `${title}\n${draft.value}`;
     shared.hidden = false;
-    status.textContent = '선택한 출력을 MCP에 공유했습니다.';
+    status.textContent = tr('선택한 출력을 MCP에 공유했습니다.');
   }); };
-  clear.onclick = () => { void run(async () => { await api.share(null); shared.textContent = ''; shared.hidden = true; status.textContent = '공유한 출력을 지웠습니다.'; }); };
+  clear.onclick = () => { void run(async () => { await api.share(null); shared.textContent = ''; shared.hidden = true; status.textContent = tr('공유한 출력을 지웠습니다.'); }); };
   api.onRequest(request => {
     if (!('action' in request)) { remove(request.id); return; }
     const card = document.createElement('article');
     card.className = 'ai-request'; card.dataset.requestId = request.id;
-    const heading = document.createElement('strong'); heading.textContent = aiLabels[request.action] ?? request.action;
+    const heading = document.createElement('strong'); heading.textContent = tr(aiLabels[request.action] ?? request.action);
     let prepared: ReturnType<typeof prepare>;
     try { checkRole(request.clientId,request.action); prepared = prepare(request); }
     catch (error) { void run(async () => { await api.resolve(request.id, false, (error as Error).message); }); return; }
     const batch = request.action === 'send_batch';
     const send = isAiSend(request.action);
     const detail = document.createElement('pre');
-    const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? '줄 끝 없음' : request.eol.toUpperCase()) : '';
+    const ending = batch || request.action === 'send_text' ? (request.eol === 'none' ? tr('줄 끝 없음') : request.eol.toUpperCase()) : '';
     const text = batch ? request.value.replace(/\r\n?/g, '\n') : request.value;
     detail.textContent = [request.clientLabel, [prepared.targetLabel ?? request.target, ending].filter(Boolean).join('  ·  '), prepared.destination, prepared.preview ?? text].filter(Boolean).join('\n');
     if(send && detail.textContent){
       const content=prepared.preview??text;
-      const intent=/\b(remove-item|rm|del|rmdir|erase)\b/i.test(content)?'삭제 가능성':
-        /\b(set-content|out-file|copy-item|move-item|mkdir|touch)\b|>>?/.test(content)?'파일 변경 가능성':
-        /\b(test|pytest|jest|vitest|ctest)\b/i.test(content)?'테스트 실행':
-        /\b(build|cmake|make|cargo check)\b/i.test(content)?'빌드·검사':'터미널 입력·실행';
-      detail.textContent+='\n예상 작업 · '+intent;
+      const intent=/\b(remove-item|rm|del|rmdir|erase)\b/i.test(content)?tr('삭제 가능성'):
+        /\b(set-content|out-file|copy-item|move-item|mkdir|touch)\b|>>?/.test(content)?tr('파일 변경 가능성'):
+        /\b(test|pytest|jest|vitest|ctest)\b/i.test(content)?tr('테스트 실행'):
+        /\b(build|cmake|make|cargo check)\b/i.test(content)?tr('빌드·검사'):tr('터미널 입력·실행');
+      detail.textContent+=tr('\n예상 작업 · ')+intent;
       const paths=content.match(/(?:[A-Za-z]:[\\/]|\.{0,2}\/)[^\s"'|;]+/g);
-      if(paths)detail.textContent+='\n경로 후보 · '+paths.slice(0,6).join(', ');
+      if(paths)detail.textContent+=tr('\n경로 후보 · ')+paths.slice(0,6).join(', ');
     }
     detail.hidden = !detail.textContent;
     const actions = document.createElement('div'); actions.className = 'ai-actions';
-    const reject = document.createElement('button'); reject.textContent = '거절';
-    const accept = document.createElement('button'); accept.textContent = send ? '승인하고 전송' : request.action === 'read_output' ? '승인하고 공유' : '승인';
+    const reject = document.createElement('button'); reject.textContent = tr('거절');
+    const accept = document.createElement('button'); accept.textContent = send ? tr('승인하고 전송') : request.action === 'read_output' ? tr('승인하고 공유') : tr('승인');
     card.append(heading, detail);
     const respond = async (approved: boolean) => {
       accept.disabled = reject.disabled = true;
       try {
-        if (!approved) { await api.resolve(request.id, false, '사용자가 요청을 거절했습니다.'); return; }
+        if (!approved) { await api.resolve(request.id, false, tr('사용자가 요청을 거절했습니다.')); return; }
         if (Date.now() >= request.expires || !await api.claim(request.id, request.immediate)) {
-          const message = request.approvedAction ? '요청이 만료되었거나 앱 조작 전체 승인이 해제되었습니다.'
-            : send && request.immediate ? '요청이 만료되었거나 전체 전송 승인이 해제되었습니다.' : '요청이 만료되었습니다.';
+          const message = request.approvedAction ? tr('요청이 만료되었거나 앱 조작 전체 승인이 해제되었습니다.')
+            : send && request.immediate ? tr('요청이 만료되었거나 전체 전송 승인이 해제되었습니다.') : tr('요청이 만료되었습니다.');
           await api.resolve(request.id, false, message);
           throw new Error(message);
         }
         try {
           if (['run_command', 'execute_batch', 'run_ssh_command'].includes(request.action)) {
-            heading.textContent = request.action === 'run_ssh_command' ? 'SSH 실행 중' : 'PowerShell 실행 중';
+            heading.textContent = request.action === 'run_ssh_command' ? tr('SSH 실행 중') : tr('PowerShell 실행 중');
             card.querySelector('.ai-approval-reason')?.remove();
             card.querySelector('.ai-actions')?.remove();
             if (!cards.has(request.id)) { requests.append(card); cards.set(request.id, card); }
@@ -259,8 +266,8 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
           if ((send || request.immediate) && enabled && !['list_jobs', 'wait_for_job', 'get_job_output', 'list_tabs', 'get_terminal_state', 'set_task_status', 'get_context', 'list_events', 'get_workflow_status'].includes(request.action)) {
             const completed = card.cloneNode(true) as HTMLElement;
             completed.removeAttribute('data-request-id'); completed.querySelector('.ai-actions')?.remove(); completed.querySelector('.ai-approval-reason')?.remove();
-            const prefix = request.approvedAction ? '앱 조작 전체 승인' : '즉시 실행';
-            completed.querySelector('strong')!.textContent = request.immediate ? (send ? `전체 승인 · ${message}` : `${prefix} · ${heading.textContent}`) : message;
+            const prefix = request.approvedAction ? tr('앱 조작 전체 승인') : tr('즉시 실행');
+            completed.querySelector('strong')!.textContent = request.immediate ? (send ? `${tr('전체 승인 ·')} ${tr(message)}` : `${prefix} · ${heading.textContent}`) : tr(message);
             history.prepend(completed);
             historyClear.hidden = false;
             if (history.children.length > 6) history.lastElementChild?.remove();
@@ -273,12 +280,12 @@ export function mountAiPanel(api: AiApi, selection: () => { title: string; text:
     if (request.immediate) { void run(() => respond(true)); return; }
     const reason = document.createElement('small');
     reason.className = 'ai-approval-reason';
-    reason.textContent = ['run_command_async', 'run_command', 'execute_batch', 'run_ssh_command'].includes(request.action) ? '전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.'
+    reason.textContent = ['run_command_async', 'run_command', 'execute_batch', 'run_ssh_command'].includes(request.action) ? tr('전송 승인 대기 · 실행한 명령의 출력을 AI에 반환합니다.')
       : ['get_command_history', 'get_command_result', 'get_last_error', 'get_session_summary', 'load_checkpoint'].includes(request.action)
-        ? '기록 공유 승인 대기 · 이전 명령이나 결과를 AI에 공유합니다.'
-      : send ? '전송 승인 대기 · 요청 시 개별 승인 모드였습니다.'
-      : request.action === 'read_output' ? '출력 공유 승인 대기 · 기존 출력에 접근합니다.'
-      : '앱 조작 승인 대기 · 요청 시 개별 승인 모드였습니다.';
+        ? tr('기록 공유 승인 대기 · 이전 명령이나 결과를 AI에 공유합니다.')
+      : send ? tr('전송 승인 대기 · 요청 시 개별 승인 모드였습니다.')
+      : request.action === 'read_output' ? tr('출력 공유 승인 대기 · 기존 출력에 접근합니다.')
+      : tr('앱 조작 승인 대기 · 요청 시 개별 승인 모드였습니다.');
     heading.after(reason);
     actions.append(reject, accept); card.append(actions); requests.append(card); cards.set(request.id, card);
     panel.scrollTop = 0;

@@ -1,36 +1,11 @@
-const { chromium } = require('playwright');
-const { spawn, execFileSync } = require('node:child_process');
+const { openApp } = require('./native-app.cjs');
+const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
-const net = require('node:net');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createFixture } = require('./fixture.cjs');
 
-// 네이티브 배포본에서 글꼴·하이라이트 설정이 실제로 동작하고 저장되는지 확인한다.
-async function freePort() {
-  const server = net.createServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port; await new Promise(resolve => server.close(resolve)); return port;
-}
-async function openApp(settings) {
-  const port = await freePort();
-  const child = spawn(process.env.DALBEAR_NATIVE_EXE || path.resolve('release/native-win-x64/dalbearXterm.exe'), [], { env: { ...process.env, DALBEAR_TEST_DATA: settings, DALBEAR_TEST_CDP_PORT: String(port) }, stdio: 'ignore' });
-  const endpoint = `http://127.0.0.1:${port}`;
-  const start = performance.now();
-  while (true) {
-    if (child.exitCode !== null) throw new Error(`앱 조기 종료: ${child.exitCode}`);
-    try { const response = await fetch(`${endpoint}/json/version`); if (response.ok) break; } catch {}
-    if (performance.now() - start > 20000) throw new Error('네이티브 앱 시작 시간 초과');
-    await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  const browser = await chromium.connectOverCDP(endpoint);
-  let page;
-  while (!page) {
-    page = browser.contexts().flatMap(context => context.pages()).find(candidate => candidate.url().includes('app.dalbear.invalid'));
-    if (!page) await new Promise(resolve => setTimeout(resolve, 25));
-  }
-  return { child, browser, page };
-}
 (async () => {
   const root = path.resolve('test-results/native-display'); await fs.mkdir(root, { recursive: true });
   const run = await fs.mkdtemp(path.join(root, 'run-'));

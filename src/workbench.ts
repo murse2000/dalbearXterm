@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 const el = (id: string) => document.getElementById(id)!;
 const popups = new Map<string, Window>();
 
@@ -19,7 +20,7 @@ export function detach(id: string, label: string, pane: HTMLElement, returned: (
   const existing = popup(id);
   if (existing) { existing.close(); return; }
   const win = window.open('about:blank', '_blank', 'popup,width=960,height=600');
-  if (!win) throw new Error('별도 창을 열 수 없습니다.');
+  if (!win) throw new Error(tr('별도 창을 열 수 없습니다.'));
   popups.set(id, win);
   const doc = win.document;
   doc.title = label + ' · dalbearXterm';
@@ -30,7 +31,7 @@ export function detach(id: string, label: string, pane: HTMLElement, returned: (
   }
   doc.body.className = 'detached';
   const handle=doc.createElement('button');
-  handle.draggable=true;handle.textContent='↙ '+label;handle.title='클릭하거나 원래 창 탭 줄로 끌어 합치기';
+  handle.draggable=true;handle.textContent='↙ '+label;handle.title=tr('클릭하거나 원래 창 탭 줄로 끌어 합치기');
   handle.onclick=()=>win.close();
   handle.ondragstart=e=>e.dataTransfer?.setData('application/x-dalbear-tab',id);
   const caption=doc.createElement('header');
@@ -79,7 +80,7 @@ export function mountWorkbench(changed: () => void) {
   window.addEventListener('update-state', e => {
     const state = (e as CustomEvent<string>).detail;
     el('update-state').textContent = state;
-    if (!/확인 중|최신 버전/.test(state)) notify(state);
+    if (![tr('확인 중'), tr('최신 버전')].some(label => state.endsWith(label))) notify(state);
   });
   const zen = () => {
     const on = document.body.classList.toggle('zen');
@@ -99,7 +100,7 @@ export function mountWorkbench(changed: () => void) {
     grip.tabIndex = 0;
     grip.setAttribute('role', 'separator');
     grip.setAttribute('aria-orientation', axis === 'x' ? 'vertical' : 'horizontal');
-    grip.title = '드래그 또는 방향키로 크기 조절 · 두 번 클릭하면 균등 분할';
+    grip.title = tr('드래그 또는 방향키로 크기 조절 · 두 번 클릭하면 균등 분할');
     const adjust = (n: number) => {
       ratios[axis] = Math.max(15, Math.min(85, n));
       resizePanes();

@@ -106,6 +106,7 @@ export interface Api {
   clipboardWrite(text: string): Promise<void>;
   homeAppearance(): Promise<HomeAppearance>;
   setHomeAppearance(appearance: HomeAppearance): Promise<HomeAppearance>;
+  setLanguage(language: string): void;
   theme(): Promise<Theme>;
   setTheme(theme: Theme): Promise<Theme>;
   onTheme(listener: (theme: Theme) => void): () => void;

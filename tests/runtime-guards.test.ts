@@ -87,3 +87,31 @@ test('ConPTY가 줄바꿈 이벤트 없이 한 번에 그려도 한 번만 실�
     else Reflect.deleteProperty(globalThis, 'window');
   }
 });
+
+test('한 번에 화면보다 많은 출력이 도착해도 전송 전 마커부터 완료 코드를 찾는다', async () => {
+  const id = crypto.randomUUID();
+  const tag = 'DALBEAR_' + id.replaceAll('-', '');
+  const lines = ['이전 출력',tag+':start',...Array.from({length:80},(_,i)=>'line '+i),tag+':exit:3','PS C:\\>'];
+  let parsed = () => {};
+  let disposed = false;
+  const term = {
+    rows: 10, buffer: { active: { baseY: lines.length-10, cursorY:9, type:'normal',
+      getLine(i:number){return {isWrapped:false, translateToString:()=>lines[i]};} } },
+    registerMarker:()=>({line:0, isDisposed:false, dispose(){disposed=true;}}),
+    onLineFeed:()=>({dispose(){}}),
+    onWriteParsed(cb:()=>void){parsed=cb;return {dispose(){}};}
+  } as unknown as Terminal;
+  const old=Object.getOwnPropertyDescriptor(globalThis,'window');
+  Object.defineProperty(globalThis,'window',{configurable:true,value:{setTimeout,terminal:{async write(){parsed();}}}});
+  try {
+    const result=await runPowerShell({id:'tab',pane:{hidden:false} as HTMLElement,term},
+      {id,value:'1..80',expires:Date.now()+2000,resultWaitMs:500} as AiRequest,
+      {current:new Job('bot','tab','1..80'),started:false,background:false},undefined,()=>{});
+    assert.equal(result.exitCode,3);
+    assert.equal(result.output,lines.slice(2,-2).join('\n'));
+    assert.equal(disposed,true);
+  } finally {
+    if(old)Object.defineProperty(globalThis,'window',old);
+    else Reflect.deleteProperty(globalThis,'window');
+  }
+});

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { AiApi } from './ai-panel';
 import type { Studio } from './ai-studio';
 import { allowed } from './ai-workflow';
@@ -49,22 +50,22 @@ export function mountStudio(api: AiApi, studio: Studio, active: () => string | u
     for (const b of boxes) b.checked = preset.value === '전체' || base.includes(b.value) || groups[preset.value].test(b.value);
   };
   click('apply', async () => {
-    if (!boxes.length) throw new Error('도구 목록을 먼저 불러오세요.');
+    if (!boxes.length) throw new Error(tr('도구 목록을 먼저 불러오세요.'));
     const enabled = boxes.filter(b => b.checked).map(b => b.value);
     await api.saveProfilePolicy(preset.value, enabled);
-    return enabled.length + '개 도구 적용됨';
+    return enabled.length + tr('개 도구 적용됨');
   });
   for (const [id, value] of Object.entries(studio.rules)) input(id).value = String(value);
   click('rules', () => {
     const hex = input('hex').value.replace(/\s/g, '').toLowerCase();
-    if (!/^(?:[a-f0-9]{2})*$/.test(hex)) throw new Error('HEX를 두 자리씩 입력하세요.');
+    if (!/^(?:[a-f0-9]{2})*$/.test(hex)) throw new Error(tr('HEX를 두 자리씩 입력하세요.'));
     const [idle,cpu,ram] = ['idle','cpu','ram'].map(k => {
-      if (!input(k).checkValidity()) throw new Error('감지 기준을 확인하세요.');
+      if (!input(k).checkValidity()) throw new Error(tr('감지 기준을 확인하세요.'));
       return Number(input(k).value);
     });
     studio.rules = { text: input('text').value, hex, idle, cpu, ram };
     localStorage.setItem('ai.rules', JSON.stringify(studio.rules));
-    return '감지 조건 저장됨';
+    return tr('감지 조건 저장됨');
   });
   input('steps').title = allowed.join(', ');
   function load() {
@@ -80,26 +81,27 @@ export function mountStudio(api: AiApi, studio: Studio, active: () => string | u
     select.value = name;
     return name;
   }
-  click('save-flow', () => save() + ' 저장됨');
+  click('save-flow', () => save() + tr(' 저장됨'));
   click('run-flow', () => {
     const tab = active();
-    if (!tab) throw new Error('실행할 탭을 선택하세요.');
+    if (!tab) throw new Error(tr('실행할 탭을 선택하세요.'));
     return flows.start(save(), 'manual', tab).runId;
   });
-  click('stop-flow', () => { flows.stop(); return '진행 중인 단계 이후 중지합니다.'; });
+  click('stop-flow', () => { flows.stop(); return tr('진행 중인 단계 이후 중지합니다.'); });
   let scheduled = false;
   const labels: Record<string, string> = { running: '실행 중', success: '성공', failed: '실패', skipped: '건너뜀', interrupted: '중지' };
   function refresh() {
     scheduled = false;
     const value = select.value;
-    select.replaceChildren(new Option('새 자동화', ''), ...flows.definitions.map(w => new Option(w.name, w.name)));
+    select.replaceChildren(new Option(tr('새 자동화'), ''), ...flows.definitions.map(w => new Option(w.name, w.name)));
     select.value = value;
     const recent = [...studio.streams].flatMap(([id,s]) => s.latest().map(e => ({ ...e, id }))).sort((a,b) => b.at - a.at).slice(0, 6);
-    get('badge').textContent = flows.reports[0]?.status === 'running' ? '실행 중' : recent[0]?.kind ?? '';
+    get('badge').textContent = flows.reports[0]?.status === 'running' ? tr('실행 중') : recent[0]?.kind ?? '';
     get('events').textContent = recent.map(e => new Date(e.at).toLocaleTimeString() + ' ' + e.id.slice(0, 6) + ' ' + e.kind + (e.count > 1 ? ' ×' + e.count : '') + ' ' + e.line).join('\n');
-    get('reports').textContent = flows.reports.map(r => r.name + ' · ' + labels[r.status] + ' ' + r.results.length + '/' + r.total + '\n' + new Date(r.started).toLocaleString()
-      + '\n' + r.results.map(s => s.tool + ' ' + labels[s.status] + ' ' + s.ms + 'ms' + (s.attempts > 1 ? ' ×' + s.attempts : '') + (s.exitCode == null ? '' : ' 코드 ' + s.exitCode)).join('\n')).join('\n\n');
+    get('reports').textContent = flows.reports.map(r => r.name + ' · ' + tr(labels[r.status]) + ' ' + r.results.length + '/' + r.total + '\n' + new Date(r.started).toLocaleString()
+      + '\n' + r.results.map(s => s.tool + ' ' + tr(labels[s.status]) + ' ' + s.ms + 'ms' + (s.attempts > 1 ? ' ×' + s.attempts : '') + (s.exitCode == null ? '' : tr(' 코드 ') + s.exitCode)).join('\n')).join('\n\n');
   }
+  window.addEventListener('languagechange-ui', refresh);
   studio.render = () => {
     if (!scheduled) { scheduled = true; setTimeout(refresh, 250); }
   };

@@ -1,3 +1,5 @@
+import { bindMarkup, refreshMarkup } from './language';
+import { tr } from './i18n';
 import type { Api, Profile } from './model';
 import type { Terminal } from '@xterm/xterm';
 import { clean, type Records } from './ai-records';
@@ -73,7 +75,7 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
   function choices(p:HTMLElement,list:string[],value:string) {
     const el=make(p,'select'); for(const item of list)el.add(new Option(item,item));el.value=value;return el;
   }
-  const copy=async(text:string)=>{await api.clipboardWrite(text);status.textContent='복사했습니다.';};
+  const copy=async(text:string)=>{await api.clipboardWrite(text);status.textContent=tr('복사했습니다.');};
   const pages=new Map<string,HTMLElement>();
   function page(title:string) {
     const el=make(main,'section');el.hidden=pages.size>0;
@@ -92,25 +94,25 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
   const actions=row(hand);
   const generate=button(actions,'초안 만들기',()=>{
     const t=active();
-    const lines=[goal,done,next,files].map((v,i)=>['목표','완료','다음 작업','파일'][i]+' · '+clean(v.value));
-    if(include.checked && t)lines.push(clean(t.label+' '+(t.cwd??'')),...records.list().filter(r=>r.sessionId===t.id).slice(0,5).reverse().map(r=>(r.failed?'실패 ':'실행 ')+clean(r.command)));
+    const lines=[goal,done,next,files].map((v,i)=>[tr('목표'),tr('완료'),tr('다음 작업'),tr('파일')][i]+' · '+clean(v.value));
+    if(include.checked && t)lines.push(clean(t.label+' '+(t.cwd??'')),...records.list().filter(r=>r.sessionId===t.id).slice(0,5).reverse().map(r=>(r.failed?tr('실패 '):tr('실행 '))+clean(r.command)));
     draft.value=lines.join('\n').slice(0,16000);
   });
   generate.className='primary';
   button(actions,'복사',()=>copy(draft.value));
   button(actions,'MCP 공유',async()=>{
     const text=draft.value.trim();
-    if(!text || text.length>16000 || !api.ai || !(await api.ai.status()).enabled)throw Error('전달할 내용을 입력하고 AI 패널에서 MCP를 켜세요.');
-    if(!confirm('기존 공유를 교체합니다. 연결된 모든 MCP 클라이언트가 읽을 수 있습니다.\n\n'+text.slice(0,500)))return;
-    await api.ai.share({title:'작업 인수인계',text});
-    const shared=document.getElementById('ai-shared')!;shared.textContent='작업 인수인계';shared.hidden=false;
-    status.textContent='새 대화에서 read_shared_output을 요청하세요. 전달 후 공유를 지우세요.';
+    if(!text || text.length>16000 || !api.ai || !(await api.ai.status()).enabled)throw Error(tr('전달할 내용을 입력하고 AI 패널에서 MCP를 켜세요.'));
+    if(!confirm(tr('기존 공유를 교체합니다. 연결된 모든 MCP 클라이언트가 읽을 수 있습니다.\n\n')+text.slice(0,500)))return;
+    await api.ai.share({title:tr('작업 인수인계'),text});
+    const shared=document.getElementById('ai-shared')!;shared.textContent=tr('작업 인수인계');shared.hidden=false;
+    status.textContent=tr('새 대화에서 read_shared_output을 요청하세요. 전달 후 공유를 지우세요.');
   });
-  button(actions,'공유 지우기',async()=>{await api.ai!.share(null);document.getElementById('ai-shared')!.hidden=true;status.textContent='공유를 지웠습니다.';});
+  button(actions,'공유 지우기',async()=>{await api.ai!.share(null);document.getElementById('ai-shared')!.hidden=true;status.textContent=tr('공유를 지웠습니다.');});
   const checkpoints=make(hand,'div');
   function points(){checkpoints.replaceChildren();for(const p of records.checkpoints())button(checkpoints,p.name,()=>{draft.value=p.note;});}
   button(actions,'체크포인트 저장',()=>{
-    if(!draft.value || draft.value.length>2000)throw Error('체크포인트는 1~2000자입니다.');
+    if(!draft.value || draft.value.length>2000)throw Error(tr('체크포인트는 1~2000자입니다.'));
     records.query('save_checkpoint',{name:goal.value.slice(0,60)||new Date().toLocaleString(),note:draft.value},tabs().map(t=>t.label));points();
   });
   const query=field(search,'모든 탭의 화면·전송 기록 및 AI 명령 검색'), results=make(search,'div');
@@ -120,11 +122,11 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
     const match=(s:string)=>s.toLowerCase().includes(q);
     let n=0;
     const entries=records.list();
-    make(results,'p','AI 명령 '+entries.length+'건 · 실패 '+entries.filter(r=>r.failed).length+'건 · 최근 기록 기준');
+    make(results,'p',tr('AI 명령 ')+entries.length+tr('건 · 실패 ')+entries.filter(r=>r.failed).length+tr('건 · 최근 기록 기준'));
     for(const r of entries){
       if(!match(r.command+'\n'+r.output))continue;
-      const d=make(results,'details');make(d,'summary',new Date(r.time).toLocaleTimeString()+' · '+(r.agent??'AI')+' · '+(r.failed?'실패 ':'')+r.command);
-      make(d,'pre',r.output);button(d,'출력 복사',()=>copy(r.output));
+      const d=make(results,'details');make(d,'summary',new Date(r.time).toLocaleTimeString()+' · '+(r.agent??'AI')+' · '+(r.failed?tr('실패 '):'')+r.command);
+      make(d,'pre',r.output);button(d,tr('출력 복사'),()=>copy(r.output));
     }
     for(const t of tabs().filter(t=>t.profile.kind==='local')){
       const b=t.term.buffer.active;
@@ -136,7 +138,7 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
           const text=output.reverse().join('\n').trim();output=[];
           if(!command || !text || !match(command+'\n'+text))continue;
           const d=make(results,'details');make(d,'summary',t.label+' · '+clean(command));
-          make(d,'pre',text);button(d,'출력 복사',()=>copy(text));n++;
+          make(d,'pre',text);button(d,tr('출력 복사'),()=>copy(text));n++;
         }else if(line || output.length)output.push(line);
       }
     }
@@ -149,7 +151,7 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
         if(match(line)){n++;button(results,t.label+' · '+clean(line),()=>{dialog.close();activate(t.id);t.term.scrollToLine(i);});}
       }
     }
-    if(n>=100)make(results,'p','탭 검색 결과를 100건까지 표시합니다.');
+    if(n>=100)make(results,'p',tr('탭 검색 결과를 100건까지 표시합니다.'));
   }
   query.oninput=find;
   const proc=make(monitor,'div');
@@ -160,9 +162,9 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
     function show(r:typeof rows[number],level:number){
       if(seen.has(r.pid))return;seen.add(r.pid);
       const line=row(proc);line.style.paddingLeft=Math.min(level,8)*14+'px';
-      make(line,'span',(tabs().find(t=>t.id===r.tab)?.label??'앱')+' · '+r.name+' #'+r.pid+' · '+(r.ram===null?'–':Math.round(r.ram/1048576))+' MB · 핸들 '+(r.handles??'–'));
-      if(r.tab && api.desktop && rows.some(parent=>parent.pid===r.parent && parent.tab===r.tab))button(line,'종료',async()=>{
-        if(!confirm(r.name+' #'+r.pid+' 종료 시 저장하지 않은 작업이 사라질 수 있습니다.'))return;
+      make(line,'span',(tabs().find(t=>t.id===r.tab)?.label??tr('앱'))+' · '+r.name+' #'+r.pid+' · '+(r.ram===null?'–':Math.round(r.ram/1048576))+tr(' MB · 핸들 ')+(r.handles??'–'));
+      if(r.tab && api.desktop && rows.some(parent=>parent.pid===r.parent && parent.tab===r.tab))button(line,tr('종료'),async()=>{
+        if(!confirm(r.name+' #'+r.pid+tr(' 종료 시 저장하지 않은 작업이 사라질 수 있습니다.')))return;
         await api.desktop!('child-stop',{id:r.tab,pid:r.pid,start:r.start});await snapshot();
       });
       for(const child of rows.filter(c=>c.parent===r.pid))show(child,level+1);
@@ -175,10 +177,10 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
   const clients=make(monitor,'div');
   button(monitor,'AI별 호출 통계·역할 조회',async()=>{
     const state=await api.ai!.clients();clients.replaceChildren();
-    make(clients,'p','현재 앱의 요청 처리에만 적용됩니다. 테스트 역할은 셸 명령을 실행할 수 있습니다. 직접 공유한 자료에는 적용되지 않습니다.');
+    make(clients,'p',tr('현재 앱의 요청 처리에만 적용됩니다. 테스트 역할은 셸 명령을 실행할 수 있습니다. 직접 공유한 자료에는 적용되지 않습니다.'));
     for(const c of state.clients){
-      const l=row(clients);make(l,'span',c.label+' · '+c.calls+'회 · '+(c.ms??'–')+' ms');
-      const codes=['','review','test'], role=choices(l,['기본','조회','테스트'],'기본');role.selectedIndex=codes.indexOf(roles.get(c.id)??'');
+      const l=row(clients);make(l,'span',c.label+' · '+c.calls+tr('회 · ')+(c.ms??'–')+' ms');
+      const codes=['','review','test'], role=choices(l,[tr('기본'),tr('조회'),tr('테스트')],tr('기본'));role.selectedIndex=codes.indexOf(roles.get(c.id)??'');
       role.onchange=()=>{roles.set(c.id,codes[role.selectedIndex]);};
     }
   });
@@ -186,15 +188,15 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
 
   const live=()=>tabs().filter(t=>t.profile.kind==='ssh'&&t.state==='connected');
   function target(){
-    const t=live().find(t=>t.id===current());if(!t)throw Error('연결된 SSH 탭을 선택하세요.');return t;
+    const t=live().find(t=>t.id===current());if(!t)throw Error(tr('연결된 SSH 탭을 선택하세요.'));return t;
   }
   const selected=make(ssh,'div'), cmd=field(ssh,'선택한 서버에서 실행할 명령'), runRow=row(ssh), output=make(ssh,'pre');
   button(runRow,'서버 상태 명령 채우기',()=>{cmd.value='uptime; free -h; df -h /';});
   button(runRow,'선택 서버에서 실행',async()=>{
     const ids=Array.from(selected.querySelectorAll<HTMLInputElement>('input:checked'),e=>e.value);
     const list=live().filter(t=>ids.includes(t.id)), command=cmd.value.trim();
-    if(!list.length || !command)throw Error('대상 서버와 명령을 확인하세요.');
-    if(!confirm(list.map(t=>t.label+' · '+(t.profile.kind==='ssh'?t.profile.host:'')).join('\n')+'\n\n'+command+'\n출력이 세션에 표시됩니다.'))return;
+    if(!list.length || !command)throw Error(tr('대상 서버와 명령을 확인하세요.'));
+    if(!confirm(list.map(t=>t.label+' · '+(t.profile.kind==='ssh'?t.profile.host:'')).join('\n')+'\n\n'+command+tr('\n출력이 세션에 표시됩니다.')))return;
     output.textContent='';
     for(const t of list)try{
       const result=await api.ai!.sshExec(t.id,command,15000);
@@ -208,29 +210,29 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
   const tmux=check(ssh,'현재 탭 연결 오류 시 키로 한 번 재접속하고 tmux dalbear 열기');
   tmux.onchange=()=>{const t=active();if(!t)return;if(tmux.checked)resumeShell.add(t.id);else resumeShell.delete(t.id);};
   button(ssh,'현재 셸에서 tmux 시작·복귀',async()=>{
-    const t=target();if(confirm(t.label+' 셸 프롬프트에 tmux 명령을 보낼까요?'))await api.write(t.id,new TextEncoder().encode('tmux new-session -A -s dalbear\r'));
+    const t=target();if(confirm(t.label+tr(' 셸 프롬프트에 tmux 명령을 보낼까요?')))await api.write(t.id,new TextEncoder().encode('tmux new-session -A -s dalbear\r'));
   });
   make(ssh,'h3','현재 SSH 탭 · 포트 전달 (127.0.0.1)');
   const ports=row(ssh), direction=choices(ports,['로컬 → 서버','서버 → 로컬'],'로컬 → 서버'), port=field(ports,'수신 포트'),dest=field(ports,'목적지 포트'), routes=make(ssh,'div');
   async function tunnel(op:string,remote=!!direction.selectedIndex,n=Number(port.value),id=target().id){
     const list=await api.desktop!<{port:number;dest:number;remote:boolean}[]>('tunnel',{id,op,remote,port:n,dest:Number(dest.value)});
     routes.replaceChildren();
-    for(const r of list)button(routes,(r.remote?'서버 ':'로컬 ')+r.port+' → '+r.dest+' 중지',()=>tunnel('stop',r.remote,r.port,id));
-    if(!list.length)routes.textContent='활성 터널 없음';
+    for(const r of list)button(routes,tr(r.remote?'서버 ':'로컬 ')+r.port+' → '+r.dest+tr(' 중지'),()=>tunnel('stop',r.remote,r.port,id));
+    if(!list.length)routes.textContent=tr('활성 터널 없음');
   }
   button(ports,'시작',()=>tunnel('start'));button(ports,'목록',()=>tunnel('list'));
   const path=field(ssh,'SFTP 원격 파일 · UTF-8 절대 경로'), editor=field(ssh,'편집 (최대 256 KiB)','',true);
   let source:{id:string;path:string;original:string}|undefined;
   button(ssh,'열기',async()=>{
-    if(source && editor.value!==source.original.replace(/\r\n?/g,'\n')&&!confirm('편집 중인 내용을 버릴까요?'))return;
+    if(source && editor.value!==source.original.replace(/\r\n?/g,'\n')&&!confirm(tr('편집 중인 내용을 버릴까요?')))return;
     const id=target().id,name=path.value, original=await api.desktop!<string>('remote-editor',{op:'read',id,path:name});
     source={id,path:name,original};editor.value=original;
   });
   button(ssh,'저장',async()=>{
-    if(!source || source.id!==target().id || source.path!==path.value)throw Error('현재 서버에서 파일을 먼저 여세요.');
+    if(!source || source.id!==target().id || source.path!==path.value)throw Error(tr('현재 서버에서 파일을 먼저 여세요.'));
     const file=source, text=file.original.includes('\r\n')?editor.value.replace(/\n/g,'\r\n'):editor.value;
-    if(!confirm(file.path+' 파일을 교체합니다. 소유자나 추가 권한이 변경될 수 있습니다.'))return;
-    await api.desktop!('remote-editor',{op:'save',...file,text});file.original=text;status.textContent='저장했습니다.';
+    if(!confirm(file.path+tr(' 파일을 교체합니다. 소유자나 추가 권한이 변경될 수 있습니다.')))return;
+    await api.desktop!('remote-editor',{op:'save',...file,text});file.original=text;status.textContent=tr('저장했습니다.');
   });
   const hosts=make(ssh,'div');
   button(ssh,'~/.ssh/config 읽기 · 개별 Host만 지원',async()=>{
@@ -261,10 +263,12 @@ export function mountDesk(api:Api, records:Records, tabs:()=>Tab[], current:()=>
   if(!api.desktop)retention.parentElement!.hidden=true;
   retention.type='number';retention.min='0';retention.max='64';
   retention.onchange=()=>{
-    if(!retention.checkValidity()||!retention.value||(Number(retention.value)>0&&!confirm('새로 기록하는 각 로그에서 지정한 개수를 넘으면 가장 오래된 원본 및 텍스트 조각이 자동 삭제됩니다. 적용할까요?')))retention.value='0';
+    if(!retention.checkValidity()||!retention.value||(Number(retention.value)>0&&!confirm(tr('새로 기록하는 각 로그에서 지정한 개수를 넘으면 가장 오래된 원본 및 텍스트 조각이 자동 삭제됩니다. 적용할까요?'))))retention.value='0';
     sessionStorage.setItem('dx.keep',retention.value);
   };
   document.getElementById('dx-close')!.onclick=()=>dialog.close();
+  bindMarkup(dialog);
+  window.addEventListener('languagechange-ui', () => refreshMarkup(dialog));
   function show(){
     if(document.querySelector('dialog[open]'))return;
     const t=active(),style=tags.get(t?.id??'');

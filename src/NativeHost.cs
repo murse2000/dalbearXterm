@@ -96,8 +96,9 @@ class NativeHost : TerminalFrame {
   sealed class WindowLight : ToolStripButton {
     readonly Color color;
     readonly string symbol;
+    public readonly string LabelKey;
     public WindowLight(string label, string mark, string fill, Action action) {
-      AccessibleName = ToolTipText = label; symbol = mark; color = ColorTranslator.FromHtml(fill);
+      LabelKey = AccessibleName = ToolTipText = label; symbol = mark; color = ColorTranslator.FromHtml(fill);
       AutoSize = false; Size = new Size(20, 20); Margin = Padding.Empty;
       Click += delegate { action(); };
     }
@@ -182,7 +183,7 @@ class NativeHost : TerminalFrame {
     var tools = new ToolStripMenuItem("도구"); Add(tools, "포트 새로고침", "refresh"); Add(tools, "로그 저장 시작 / 종료", "log");
     var help = new ToolStripMenuItem("도움말");
     help.DropDownItems.Add("업데이트 확인…", null, async delegate { await CheckUpdates(true); });
-    help.DropDownItems.Add("dalbearXterm 정보", null, delegate { AppTheme.ShowMessage(this, "dalbearXterm " + Version + "\n시리얼 · SSH · SFTP 장비 개발 터미널", "정보"); });
+    help.DropDownItems.Add("dalbearXterm 정보", null, delegate { AppTheme.ShowMessage(this, "dalbearXterm " + Version + AppTheme.T("\n시리얼 · SSH · SFTP 장비 개발 터미널"), AppTheme.T("정보")); });
     menu.MouseDown += delegate(object sender, MouseEventArgs e) {
       if (e.Button == MouseButtons.Left && menu.GetItemAt(e.Location) == null) BeginInvoke(new Action(DragCaption));
     };
@@ -238,7 +239,7 @@ class NativeHost : TerminalFrame {
             e.NewWindow = child;
           } catch (Exception error) {
             popup.Dispose();
-            BeginInvoke(new Action(delegate { AppTheme.ShowMessage(this, error.Message, "터미널 분리 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); }));
+            BeginInvoke(new Action(delegate { AppTheme.ShowMessage(this, error.Message, AppTheme.T("터미널 분리 실패"), MessageBoxButtons.OK, MessageBoxIcon.Error); }));
           } finally { wait.Complete(); }
         };
         web.CoreWebView2.DownloadStarting += delegate(object sender, CoreWebView2DownloadStartingEventArgs e) { e.Cancel = true; };
@@ -248,6 +249,9 @@ class NativeHost : TerminalFrame {
         web.CoreWebView2.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e) {
           if (e.Source != Origin + "index.html" || closing) return;
           var message = e.WebMessageAsJson;
+          if (message.StartsWith("\"ui-lang:", StringComparison.Ordinal) && message.Length < 22) {
+            SetLanguage(e.TryGetWebMessageAsString().Substring(8)); return;
+          }
           if (CaptionAction(message)) return;
           if (message == "\"menu-hide\"" || message == "\"menu-show\"") { menu.Visible = message == "\"menu-show\""; return; }
           if (Encoding.UTF8.GetByteCount(message) > 4 * 1024 * 1024) {
@@ -255,7 +259,7 @@ class NativeHost : TerminalFrame {
             var request = json.Deserialize<Dictionary<string, object>>(text);
             object rid;
             if (request.TryGetValue("requestId", out rid))
-              web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = rid, ok = false, error = "요청이 4 MiB를 초과했습니다." }));
+              web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = rid, ok = false, error = AppTheme.T("요청이 4 MiB를 초과했습니다.") }));
             return;
           }
           if (message.StartsWith("\"", StringComparison.Ordinal)) {
@@ -270,12 +274,12 @@ class NativeHost : TerminalFrame {
         };
         await ConfigureFrame();
         web.CoreWebView2.Navigate(Origin + "index.html");
-      } catch (Exception error) { fatal = true; AppTheme.ShowMessage(this, error.Message, "dalbearXterm 시작 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
+      } catch (Exception error) { fatal = true; AppTheme.ShowMessage(this, error.Message, AppTheme.T("dalbearXterm 시작 실패"), MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
     };
     FormClosing += delegate(object sender, FormClosingEventArgs e) {
       if (!shutdownComplete && !backendExited && backend != null && !backend.HasExited) {
         e.Cancel = true;
-        if (!closing) { closing = true; menu.Enabled = false; web.Enabled = false; Text = "dalbearXterm · 연결 정리 중"; Send("{\"kind\":\"invoke\",\"action\":\"shutdown\",\"requestId\":-1}"); }
+        if (!closing) { closing = true; menu.Enabled = false; web.Enabled = false; Text = AppTheme.T("dalbearXterm · 연결 정리 중"); Send("{\"kind\":\"invoke\",\"action\":\"shutdown\",\"requestId\":-1}"); }
       }
     };
     FormClosed += delegate { if (quakeEnabled) UnregisterHotKey(Handle,QuakeId); if (job != IntPtr.Zero) CloseHandle(job); web.Dispose(); if (input != null) input.Dispose(); if (backend != null) backend.Dispose(); };
@@ -286,29 +290,69 @@ class NativeHost : TerminalFrame {
     if (web.CoreWebView2 != null) web.CoreWebView2.Profile.PreferredColorScheme = AppTheme.Dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
     lightTheme.Checked = !AppTheme.Dark; darkTheme.Checked = AppTheme.Dark;
   }
+  Dictionary<string, string[]> labels;
+  readonly Dictionary<ToolStripMenuItem, string> originalLabels = new Dictionary<ToolStripMenuItem, string>();
+  void SetLanguage(string language) {
+    int column = Array.IndexOf(new[] { "en", "ja", "zh-CN" }, language);
+    if (labels == null && column >= 0) {
+      var file = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "web", "ui-text.json");
+      labels = json.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(file, Encoding.UTF8));
+    }
+    AppTheme.T = text => {
+      string key = text.Trim();
+      string[] values;
+      return column >= 0 && labels.TryGetValue(key, out values) && column < values.Length
+        ? text.Replace(key, values[column]) : text;
+    };
+    TranslateMenu(menu.Items);
+  }
+  void TranslateMenu(ToolStripItemCollection items) {
+    foreach (ToolStripItem entry in items) {
+      var light = entry as WindowLight;
+      if (light != null) light.AccessibleName = light.ToolTipText = AppTheme.T(light.LabelKey);
+      var item = entry as ToolStripMenuItem;
+      if (item == null) continue;
+      if (!originalLabels.ContainsKey(item)) originalLabels.Add(item, item.Text);
+      item.Text = AppTheme.T(originalLabels[item]);
+      TranslateMenu(item.DropDownItems);
+    }
+  }
+  // The rest of a file prompt is an opaque remote path. SSH prompts also contain host and key data.
+  string PromptText(Dictionary<string, object> options) {
+    string message = Option(options, "message");
+    var lines = message.Split('\n');
+    lines[0] = AppTheme.T(lines[0]);
+    if (Option(options, "title").StartsWith("SSH ", StringComparison.Ordinal)) {
+      for (int i = 3; i < lines.Length; ++i) {
+        int end = lines[i].IndexOf(':') + 1;
+        if (end > 0) lines[i] = AppTheme.T(lines[i].Substring(0, end)) + lines[i].Substring(end);
+      }
+    }
+    return String.Join("\n", lines);
+  }
   void UpdateState(string status) {
     if (!closing && !IsDisposed && web.CoreWebView2 != null)
-      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "update-state", status = "실행 v" + Version + " · " + status }));
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "update-state", status = AppTheme.T("실행 v") + Version + " · " + status }));
   }
   async Task CheckUpdates(bool manual) {
     if (checkingUpdates || closing) return;
     if (updateDialog != null && !updateDialog.IsDisposed) { updateDialog.Show(); updateDialog.BringToFront(); return; }
     checkingUpdates = true;
-    UpdateState("확인 중");
+    UpdateState(AppTheme.T("확인 중"));
     try {
       var manager = new UpdateManager(new GithubSource("https://github.com/murse2000/dalbearXterm", null, false));
       if (!manager.IsInstalled) {
-        UpdateState("개발 빌드");
-        if (manual) AppTheme.ShowMessage(this, "GitHub 릴리즈의 설치 파일 또는 Portable.zip으로 실행하면 업데이트를 사용할 수 있습니다.", "업데이트 확인");
+        UpdateState(AppTheme.T("개발 빌드"));
+        if (manual) AppTheme.ShowMessage(this, AppTheme.T("GitHub 릴리즈의 설치 파일 또는 Portable.zip으로 실행하면 업데이트를 사용할 수 있습니다."), AppTheme.T("업데이트 확인"));
         return;
       }
       update = new UpdateConsent(new GithubUpdater(manager)); await update.CheckAsync();
       if (IsDisposed || closing) return;
-      if (update.Candidate == null) { UpdateState("최신 버전"); if (manual) AppTheme.ShowMessage(this, "현재 최신 버전입니다. (" + Version + ")", "업데이트 확인"); return; }
+      if (update.Candidate == null) { UpdateState(AppTheme.T("최신 버전")); if (manual) AppTheme.ShowMessage(this, AppTheme.T("현재 최신 버전입니다. (") + Version + ")", AppTheme.T("업데이트 확인")); return; }
       var target = "v" + update.Candidate.TargetFullRelease.Version + " · ";
-      UpdateState(target + "다운로드 대기");
+      UpdateState(target + AppTheme.T("다운로드 대기"));
       updateDialog = new UpdateDialog(update, delegate { restartForUpdate = true; Close(); }, state => UpdateState(target + state)); updateDialog.Icon = Icon; updateDialog.Show(this);
-    } catch (Exception error) { UpdateState("확인 실패"); if (manual && !IsDisposed && !closing) AppTheme.ShowMessage(this, "업데이트를 확인하지 못했습니다.\n" + error.Message, "업데이트 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    } catch (Exception error) { UpdateState(AppTheme.T("확인 실패")); if (manual && !IsDisposed && !closing) AppTheme.ShowMessage(this, AppTheme.T("업데이트를 확인하지 못했습니다.\n") + error.Message, AppTheme.T("업데이트 확인"), MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     finally { checkingUpdates = false; }
   }
   void Add(ToolStripMenuItem parent, string label, string action, Keys shortcut = Keys.None) {
@@ -324,7 +368,7 @@ class NativeHost : TerminalFrame {
     if (closing || fatal) { Close(); return; }
     web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {kind="backend-reset",ready=false}));
     if ((DateTime.UtcNow-lastRestart).TotalSeconds<30) {
-      AppTheme.ShowMessage(this,"통신 프로세스가 반복 종료되었습니다. 작업 내용을 복사한 후 앱을 다시 실행하세요.","연결 종료");
+      AppTheme.ShowMessage(this,AppTheme.T("통신 프로세스가 반복 종료되었습니다. 작업 내용을 복사한 후 앱을 다시 실행하세요."),AppTheme.T("연결 종료"));
       return;
     }
     lastRestart=DateTime.UtcNow;
@@ -375,24 +419,24 @@ class NativeHost : TerminalFrame {
       Func<string> operation;
       if (Equals(action,"quake")) {
         bool enable = request.TryGetValue("body",out body) && Equals(body,true);
-        if (enable && !quakeEnabled && !RegisterHotKey(Handle,QuakeId,0x4002,0xC0)) throw new InvalidOperationException("Ctrl+백틱을 다른 앱이 사용하고 있습니다.");
+        if (enable && !quakeEnabled && !RegisterHotKey(Handle,QuakeId,0x4002,0xC0)) throw new InvalidOperationException(AppTheme.T("Ctrl+백틱을 다른 앱이 사용하고 있습니다."));
         if (!enable && quakeEnabled) UnregisterHotKey(Handle,QuakeId);
         quakeEnabled=enable;
         operation=()=>enable?"on":"off";
       } else if (Equals(action,"reveal") && request.TryGetValue("body",out body) && body is string) {
         var path=(string)body;
         if (!System.Text.RegularExpressions.Regex.IsMatch(path,@"^[a-zA-Z]:[\\/]") || path.Contains("\"") || path.IndexOfAny(Path.GetInvalidPathChars())>=0)
-          throw new InvalidOperationException("로컬 절대 경로가 필요합니다.");
+          throw new InvalidOperationException(AppTheme.T("로컬 절대 경로가 필요합니다."));
         path=Path.GetFullPath(path);
-        if (!File.Exists(path) && !Directory.Exists(path)) throw new InvalidOperationException("경로를 찾을 수 없습니다.");
+        if (!File.Exists(path) && !Directory.Exists(path)) throw new InvalidOperationException(AppTheme.T("경로를 찾을 수 없습니다."));
         operation=()=>{ Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe"),"/select,\""+path+"\""){UseShellExecute=false}); return null; };
       } else if (Equals(action, "clipboard-read")) {
         operation = () => Clipboard.GetText(TextDataFormat.UnicodeText);
       } else if (Equals(action, "clipboard-write") && request.TryGetValue("body", out body) && body is string) {
         var text = (string)body;
-        if (text.Length == 0) throw new InvalidOperationException("복사할 텍스트가 없습니다.");
+        if (text.Length == 0) throw new InvalidOperationException(AppTheme.T("복사할 텍스트가 없습니다."));
         operation = () => { Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 2, 20); return null; };
-      } else throw new InvalidOperationException("지원하지 않는 클립보드 요청입니다.");
+      } else throw new InvalidOperationException(AppTheme.T("지원하지 않는 클립보드 요청입니다."));
       string result;
       try { result = operation(); }
       catch (ExternalException) {
@@ -403,7 +447,7 @@ class NativeHost : TerminalFrame {
       }
       web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = true, value = result }));
     } catch (ExternalException) {
-      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = false, error = "클립보드가 사용 중입니다. 다시 시도하세요." }));
+      web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = false, error = AppTheme.T("클립보드가 사용 중입니다. 다시 시도하세요.") }));
     } catch (InvalidOperationException error) {
       web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new { kind = "reply", requestId = id, ok = false, error = error.Message }));
     }
@@ -451,19 +495,19 @@ class NativeHost : TerminalFrame {
       } else if (kind == "dialog") {
         var options = (Dictionary<string, object>)body["options"]; var method = Convert.ToString(body["method"]); object result = null;
         if (closing) result = method == "confirm" ? (object)false : null;
-        else if (method == "confirm") result = AppTheme.ShowMessage(this, Option(options, "message"), Option(options, "title"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-        else if (method == "open") { using (var choice = new OpenFileDialog { Title = Option(options, "title"), InitialDirectory = Option(options, "directory"), CheckFileExists = true }) if (choice.ShowDialog(this) == DialogResult.OK) result = choice.FileName; }
-        else if (method == "save") { using (var choice = new SaveFileDialog { Title = Option(options, "title"), FileName = Option(options, "name"), OverwritePrompt = true }) if (choice.ShowDialog(this) == DialogResult.OK) result = choice.FileName; }
+        else if (method == "confirm") result = AppTheme.ShowMessage(this, PromptText(options), AppTheme.T(Option(options, "title")), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        else if (method == "open") { using (var choice = new OpenFileDialog { Title = AppTheme.T(Option(options, "title")), InitialDirectory = Option(options, "directory"), CheckFileExists = true }) if (choice.ShowDialog(this) == DialogResult.OK) result = choice.FileName; }
+        else if (method == "save") { using (var choice = new SaveFileDialog { Title = AppTheme.T(Option(options, "title")), FileName = Option(options, "name"), OverwritePrompt = true }) if (choice.ShowDialog(this) == DialogResult.OK) result = choice.FileName; }
         Send(json.Serialize(new { kind = "dialog-reply", dialogId = body["dialogId"], result = result }));
       } else if (kind == "reply" && closing && Convert.ToInt32(body["requestId"]) == -1) {
         // 로그·전송 정리 응답을 받은 뒤 소유한 작업 개체를 함께 종료한다.
-        if (!(bool)body["ok"]) AppTheme.ShowMessage(this, Convert.ToString(body["error"]), "연결 정리 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        if (!(bool)body["ok"]) AppTheme.ShowMessage(this, Convert.ToString(body["error"]), AppTheme.T("연결 정리 오류"), MessageBoxButtons.OK, MessageBoxIcon.Error);
         shutdownComplete = true;
         if (restartForUpdate && (bool)body["ok"]) update.ApplyAfterShutdown();
         Close();
-      } else if (kind == "fatal") { fatal = true; AppTheme.ShowMessage(this, Convert.ToString(body["message"]), "시작 실패", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+      } else if (kind == "fatal") { fatal = true; AppTheme.ShowMessage(this, Convert.ToString(body["message"]), AppTheme.T("시작 실패"), MessageBoxButtons.OK, MessageBoxIcon.Error); }
       else if (web.CoreWebView2 != null && !closing) web.CoreWebView2.PostWebMessageAsJson(message);
-    } catch (Exception error) { fatal = true; AppTheme.ShowMessage(this, error.Message, "앱 통신 오류", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
+    } catch (Exception error) { fatal = true; AppTheme.ShowMessage(this, error.Message, AppTheme.T("앱 통신 오류"), MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
   }
   // 창이 비정상 종료되어도 소유한 통신·셸 프로세스가 남지 않게 한다.
   [StructLayout(LayoutKind.Sequential)] struct BasicLimits { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }

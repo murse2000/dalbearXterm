@@ -1,7 +1,8 @@
+import { tr } from './i18n';
 import type { AiApi } from './ai-panel';
 
 export interface Clients {
-  enabled: boolean; recovering: boolean; pending: number;
+  enabled: boolean; recovering: boolean; pending: number; approvals?: number;
   clients: { id: string; label: string; calls: number; ms: number | null; age: number }[];
 }
 interface Row {
@@ -66,18 +67,19 @@ export class Samples {
       window.push(row);
       if (window.length > 7) window.shift();
       const warnings: string[] = [];
-      if (orphanSince !== undefined && now - orphanSince >= 30000) warnings.push('부모 종료 의심 PPID ' + row.parent);
+      const orphan = orphanSince !== undefined && now - orphanSince >= 30000;
+      if (orphan) warnings.push(tr('부모 종료 의심 PPID ') + row.parent);
       // 10초 간격으로 1분간 매번 증가하고 최소 증가량을 넘은 항목만 표시한다.
       const growing = (field: 'ram' | 'handles' | 'threads', threshold: number) => {
         const values = window.map(r => r[field]);
         return values.length === 7 && values.every((v, i) => v !== null && (!i || v > values[i - 1]!))
           && values[6]! - values[0]! >= threshold;
       };
-      if (growing('ram', 64 * 1024 * 1024)) warnings.push('메모리 누수 의심');
-      if (growing('handles', 100)) warnings.push('핸들 누수 의심');
-      if (growing('threads', 10)) warnings.push('스레드 누수 의심');
+      if (growing('ram', 64 * 1024 * 1024)) warnings.push(tr('메모리 누수 의심'));
+      if (growing('handles', 100)) warnings.push(tr('핸들 누수 의심'));
+      if (growing('threads', 10)) warnings.push(tr('스레드 누수 의심'));
       this.history.set(key, { last: row, time: now, orphanSince, window });
-      return { row, cpu, warnings };
+      return { row, cpu, warnings, orphan };
     });
     for (const key of this.history.keys()) if (!live.has(key)) this.history.delete(key);
     return results.sort((a, b) => b.warnings.length - a.warnings.length || a.row.pid - b.row.pid);
@@ -125,7 +127,7 @@ export async function processQuery(api: AiApi, action: string, args: { tabId?: s
     const last = samples.get(r.pid);
     const sample = last?.row.start === r.start ? last : undefined;
     if (action === 'get_resource_alerts' && !sample?.warnings.length) return null;
-    if (action === 'detect_orphans' && (!r.orphan || !sample?.warnings.some(w => w.startsWith('부모')))) return null;
+    if (action === 'detect_orphans' && (!r.orphan || !sample?.orphan)) return null;
     const base = { pid: r.pid, parentPid: r.parent, name: r.name, tabId: r.tab };
     if (action === 'get_process_tree') return { ...base, children: children.get(r.pid) ?? [] };
     if (action === 'list_processes') return base;
@@ -162,53 +164,55 @@ export function mountMonitor(api: AiApi, pins: Assignments, tabs: () => Map<stri
           warnings = results.filter(r => r.warnings.length).length;
           document.getElementById('ai-toggle')!.classList.toggle('has-warning', warnings > 0);
           processes.textContent = results.map(({ row: r, cpu, warnings }) => {
-            const title = r.tab ? labels.get(r.tab) ?? r.tab : r.orphan ? '부모 확인 불가' : '앱';
+            const title = r.tab ? labels.get(r.tab) ?? r.tab : r.orphan ? tr('부모 확인 불가') : tr('앱');
             const ram = r.ram === null ? '–' : (r.ram / 1048576).toFixed(1);
             return [warnings.length ? '⚠ ' + warnings.join(' · ') : '', title + ' · ' + r.name + ' #' + r.pid,
-              'CPU ' + cpu + '% · ' + ram + ' MB · 핸들 ' + (r.handles ?? '–') + ' · 스레드 ' + r.threads].filter(Boolean).join('\n');
+              'CPU ' + cpu + '% · ' + ram + tr(' MB · 핸들 ') + (r.handles ?? '–') + tr(' · 스레드 ') + r.threads].filter(Boolean).join('\n');
           }).join('\n\n');
         } catch {
           recent = [];
           sampled([]);
           total = warnings = 0;
-          processes.textContent = '프로세스 조회 실패 · 10초 후 다시 시도합니다.';
+          processes.textContent = tr('프로세스 조회 실패 · 10초 후 다시 시도합니다.');
         }
       }
       // Continue heartbeat and cleanup while the panel is collapsed.
       const state = await api.clients();
       for (const [id, pin] of pins.offline(state.clients)) if (!state.recovering && pin.automatic && !disposable(pin.id)) pins.release(id, pin.id);
       dashboard(state);
-      document.getElementById('ai-toggle')!.title = state.recovering ? 'MCP 복구 중' :
-        state.enabled ? 'MCP · AI ' + state.clients.length + ' · 대기 ' + state.pending : 'AI 작업 영역';
-      const status = state.recovering ? '복구 중' : state.enabled ? '연결 허용' : '꺼짐';
-      summary.textContent = 'MCP ' + status + ' · AI ' + state.clients.length + ' · 대기 ' + state.pending + ' · 프로세스 ' + total + (warnings ? ' · ⚠ ' + warnings : '');
+      const approvals = state.approvals ?? state.pending;
+      const queue = tr(' · 승인 대기 ') + approvals + tr(' · 처리 중 ') + (state.pending - approvals);
+      document.getElementById('ai-toggle')!.title = state.recovering ? tr('MCP 복구 중') :
+        state.enabled ? 'MCP · AI ' + state.clients.length + queue : tr('AI 작업 영역');
+      const status = state.recovering ? tr('복구 중') : state.enabled ? tr('연결 허용') : tr('꺼짐');
+      summary.textContent = 'MCP ' + status + ' · AI ' + state.clients.length + queue + tr(' · 프로세스 ') + total + (warnings ? ' · ⚠ ' + warnings : '');
       if (!details.open || clients.contains(document.activeElement)) return;
       clients.replaceChildren();
       for (const [id, pin] of pins.offline(state.clients)) {
         if (disposable(pin.id)) {
-          clients.append(pin.label + ' · 연결 끊김 · 임시 탭 정리 대기');
+          clients.append(pin.label + tr(' · 연결 끊김 · 임시 탭 정리 대기'));
           continue;
         }
         const release = document.createElement('button');
-        release.textContent = pin.label + ' · 연결 끊김 · 탭 지정 해제';
+        release.textContent = pin.label + tr(' · 연결 끊김 · 탭 지정 해제');
         release.onclick = () => { pins.set(id, ''); release.remove(); void refresh(); };
         clients.append(release);
       }
-      if (globalPin()) clients.append('전체 탭 고정을 해제하면 AI별로 지정할 수 있습니다.');
+      if (globalPin()) clients.append(tr('전체 탭 고정을 해제하면 AI별로 지정할 수 있습니다.'));
       for (const c of state.clients.sort((a, b) => a.label.localeCompare(b.label))) {
         const label = document.createElement('label');
-        label.textContent = c.label + (c.age > 35 ? ' · 응답 지연' : ' · 연결') + ' · ' + c.calls + '회 · ' + (c.ms ?? '–') + ' ms';
+        label.textContent = c.label + (c.age > 35 ? tr(' · 응답 지연') : tr(' · 연결')) + ' · ' + c.calls + tr('회 · ') + (c.ms ?? '–') + ' ms';
         const select = document.createElement('select');
         const pin = pins.get(c.id);
         const selected = pin?.id;
-        if (pin?.automatic) label.append(' · 선점');
+        if (pin?.automatic) label.append(tr(' · 선점'));
         if (pin?.task) {
           const task = document.createElement('div');
           task.textContent = pin.task.name + ' · ' + pin.task.progress + '%';
           label.append(task);
         }
-        select.add(new Option('전송 탭 미지정', ''));
-        if (selected && !labels.has(selected)) select.add(new Option('닫힌 탭 · 전송 중지', selected));
+        select.add(new Option(tr('전송 탭 미지정'), ''));
+        if (selected && !labels.has(selected)) select.add(new Option(tr('닫힌 탭 · 전송 중지'), selected));
         for (const [id, title] of labels) {
           const option = new Option(title + ' · ' + id.slice(0, 8), id);
           option.disabled = !!pins.owner(id) && selected !== id;
@@ -224,7 +228,7 @@ export function mountMonitor(api: AiApi, pins: Assignments, tabs: () => Map<stri
         label.append(select);
         clients.append(label);
       }
-    } catch (e) { summary.textContent = '모니터 · ' + (e as Error).message; }
+    } catch (e) { summary.textContent = tr('모니터 · ') + (e as Error).message; }
     finally { busy = false; }
   }
   details.ontoggle = () => { void refresh(); };

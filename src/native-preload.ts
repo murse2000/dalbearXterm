@@ -26,6 +26,7 @@ bridge.addEventListener('message', ({ data }) => {
   else if (data.kind === 'mcp-request' || data.kind === 'mcp-request-end') for (const listener of aiRequests) listener(data);
 });
 const api: Api = {
+  setLanguage: language => bridge.postMessage('ui-lang:' + language),
   desktop: (action, body) => invoke(action, body, action === 'quake' || action === 'reveal'),
   clipboardRead: () => invoke('clipboard-read', undefined, true),
   clipboardWrite: text => invoke('clipboard-write', text, true),

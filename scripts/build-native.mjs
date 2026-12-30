@@ -29,6 +29,7 @@ await build({ entryPoints: ['src/renderer.ts'], outfile: path.join(output, 'web/
 await build({ entryPoints: ['src/native-preload.ts'], outfile: path.join(output, 'web/native-preload.js'), bundle: true, platform: 'browser', minify: true });
 const html = (await readFile('src/index.html', 'utf8')).replaceAll('__APP_VERSION__', manifest.version).replace('<script src="renderer.js"></script>', '<script src="native-preload.js"></script>\n  <script src="renderer.js"></script>');
 await writeFile(path.join(output, 'web/index.html'), html); await copyFile('src/style.css', path.join(output, 'web/style.css'));
+await copyFile('src/ui-text.json', path.join(output, 'web/ui-text.json'));
 await copyFile(path.join(rust, target, 'release/dalbear-backend.exe'), path.join(output, 'dalbear-backend.exe'));
 for (const name of await readdir(hostOutput)) if (name.endsWith('.dll') || name === 'dalbearXterm.exe' || name === 'dalbearXterm.exe.config') await copyFile(path.join(hostOutput, name), path.join(output, name));
 await copyFile('assets/icon.svg', path.join(output, 'web/icon.svg'));

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 export function mountLayout() {
   const el = (id: string) => document.getElementById(id)!;
   const header = document.querySelector<HTMLElement>('.app-header')!;
@@ -15,12 +16,16 @@ export function mountLayout() {
     const box = document.createElement('input');
     box.type = 'checkbox';
     box.value = tool.id || 'theme-select';
-    const caption = tool.textContent!.trim();
-    if (tool.dataset.icon) {
-      tool.setAttribute('aria-label', caption);
-      tool.title ||= caption;
+    const text = document.createTextNode('');
+    const useCaption = tool.dataset.icon && !tool.title;
+    function refreshLabel() {
+      text.data = tool.id ? tool.textContent!.trim() : tr('테마');
+      if (tool.dataset.icon) tool.setAttribute('aria-label', text.data);
+      if (useCaption) tool.title = text.data;
     }
-    label.append(box, tool.id ? caption : '테마');
+    refreshLabel();
+    window.addEventListener('languagechange-ui', refreshLabel);
+    label.append(box, text);
     el('layout-tools').append(label);
     box.checked = !saved.hidden?.includes(box.value);
     box.onchange = () => apply();

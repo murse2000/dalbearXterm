@@ -435,9 +435,41 @@ async function checkMcp(page, appExe, settings, screenshots, sshPort) {
       assert.match(done.text, /준비[\s\S]*완료/);
       assert.equal((await query('get_job_output', { jobId, offset: done.nextOffset })).text, '');
       assert.equal((await result(other.callTool({ name: 'get_job_output', arguments: { jobId } }))).accepted, false);
+      const long = await result(call('run_command', { tabId, waitMs: 80,
+        command: '$global:dalbearTestCount++; Start-Sleep -Seconds 2; Write-Output "완료 횟수 $global:dalbearTestCount"; cmd.exe /c exit 7' }));
+      assert.equal(long.accepted,true);
+      assert.equal(long.exitCode,undefined);
+      const handle = JSON.parse(long.output);
+      assert.equal(handle.state,'running');
+      assert.equal((await state()).jobId,handle.jobId);
+      assert.equal((await run('Write-Output "DO_NOT_INTERLEAVE"')).accepted,false);
+      const tracked = await query('wait_for_job',{jobId:handle.jobId});
+      assert.equal(tracked.state,'failed');
+      assert.equal(tracked.exitCode,7);
+      assert.match(tracked.text,/완료 횟수 1/);
+      assert.equal((await state()).running,false);
+      if (process.env.DALBEAR_TEST_LONG_JOB === '1') {
+        const receipt = await result(call('run_command', { tabId,
+          command: '$global:longJobCount++; Start-Sleep -Seconds 93; Write-Output "LONG_DONE $global:longJobCount"' },60_000));
+        const job = JSON.parse(receipt.output);
+        assert.equal(job.state,'running');
+        assert.equal((await state()).jobId,job.jobId);
+        const finished = await result(call('wait_for_job',{jobId:job.jobId,timeoutMs:60000},65000));
+        const final = JSON.parse(finished.output);
+        assert.equal(final.state,'completed');
+        assert.equal(final.exitCode,0);
+        assert.equal(final.text.trim(),'LONG_DONE 1');
+        console.log('93s PowerShell job: one execution, exitCode 0');
+      }
       const slow = await query('run_command_async', { tabId, command: 'Start-Sleep -Seconds 20' });
       for (let i = 0; i < 50 && !(await state()).canCancel; i++) await page.waitForTimeout(100);
+      const waiting = Promise.all(Array.from({length:5},()=>query('wait_for_job',{jobId:slow.jobId})));
+      void waiting.catch(()=>{});
+      await page.waitForFunction(async()=> (await window.terminal.ai.clients()).pending >= 5,null,{timeout:3000});
+      assert.equal((await state()).canCancel,true);
+      assert.equal((await query('get_job_output',{jobId:slow.jobId})).state,'running');
       assert.equal((await result(call('cancel_job', { jobId: slow.jobId, tabId }))).accepted, true);
+      assert.ok((await waiting).every(j=>j.state==='cancelled'));
       assert.equal((await query('wait_for_job', { jobId: slow.jobId })).state, 'cancelled');
       const korean = await run(`$ErrorActionPreference='Continue'; node -e "console.log('송신');console.error('연결 종료')" 2>&1 | ForEach-Object { Write-Host "결과=$_ " }`);
       assert.equal(korean.exitCode, 0);

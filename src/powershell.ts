@@ -19,10 +19,13 @@ export function runPowerShell(view: ShellView, request: AiRequest, job: ShellJob
     stream?.beginCommand();
     const encoder = new TextEncoder();
     let started = false;
+    // A single ConPTY repaint can include more rows than the visible viewport.
+    const initial = view.term.registerMarker?.(0);
     const stop = (reason?: Error) => {
       clearTimeout(timer);
       listener.dispose();
       parsed.dispose();
+      initial?.dispose();
       unread?.dispose();
       job.stop = undefined;
       if (reason) reject(reason);
@@ -37,7 +40,7 @@ export function runPowerShell(view: ShellView, request: AiRequest, job: ShellJob
         stop(new Error('출력 위치가 변경되어 작업 결과 수집을 중지했습니다. 탭에서 실행 상태를 확인하세요.'));
         return;
       }
-      const from = unread?.line ?? Math.max(0, cursor - view.term.rows);
+      const from = unread?.line ?? (initial && !initial.isDisposed ? initial.line : Math.max(0, cursor - view.term.rows));
       if (from >= cursor) return;
       let block = '';
       const flush = () => {
@@ -61,7 +64,17 @@ export function runPowerShell(view: ShellView, request: AiRequest, job: ShellJob
           break;
         }
         if (!started) {
-          if (line === begin) { started = true; job.started = true; }
+          if (line === begin) {
+            started = true;
+            job.started = true;
+            initial?.dispose();
+            if (request.resultWaitMs != null) {
+              // The command has started. Keep tracking it like run_command_async even
+              // when the synchronous MCP client has already received its job ID.
+              clearTimeout(timer);
+              timer = window.setTimeout(expire, 86400000);
+            }
+          }
           continue;
         }
         if (line.startsWith(finish) && /^-?\d+$/.test(line.slice(finish.length))) {
@@ -81,9 +94,11 @@ export function runPowerShell(view: ShellView, request: AiRequest, job: ShellJob
     };
     const listener = view.term.onLineFeed(consume);
     const parsed = view.term.onWriteParsed(consume);
-    const timer = window.setTimeout(() => {
-      stop(new Error('제한 시간에 PowerShell 명령 완료를 확인하지 못했습니다. 실행 여부를 해당 탭에서 확인하세요.'));
-    }, Math.max(0, request.expires - Date.now() - 500));
+    const expire = () => {
+      const stage = started ? '종료' : '시작';
+      stop(new Error('제한 시간 내 PowerShell 명령 ' + stage + ' 미확인 · 재전송 전에 탭과 작업 상태를 확인하세요. jobId ' + job.current?.jobId));
+    };
+    let timer = window.setTimeout(expire, Math.max(0, request.expires - Date.now() - 500));
     job.stop = stop;
     if (view.pane.hidden || !job.background) activate();
     void window.terminal.write(view.id, encodeSend(command, 'text', 'cr')).catch(stop);

@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { IBuffer, Terminal } from '@xterm/xterm';
 
 const errors = /\b(?:error|fatal|panic|assert(?:ion)?|exception|traceback|failed)\b|guru meditation/i;
@@ -57,7 +58,7 @@ export function createLogFilter(term: Terminal) {
   let shown: LogRow[] = [];
   function render(): void {
     const { rows, matches } = filterLog(term.buffer.active, scope.value, query.value);
-    count.textContent = matches > rows.length ? `${rows.length}/${matches}줄` : `${matches}줄`;
+    count.textContent = matches > rows.length ? `${rows.length}/${matches}${tr('줄')}` : `${matches}${tr('줄')}`;
     if (rows.length === shown.length && rows.every((line, index) => line.row === shown[index].row && line.end === shown[index].end && line.text === shown[index].text && line.kind === shown[index].kind)) return;
     shown = rows;
     results.replaceChildren(...rows.map(({ row, end, text, kind }) => {

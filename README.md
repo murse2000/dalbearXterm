@@ -1,6 +1,125 @@
-# dalbearXterm
+<div align="center">
+  <img src="assets/icon.png" width="80" alt="dalbearXterm">
+  <h1>dalbearXterm</h1>
+  <p>Serial, SSH, SFTP and PowerShell in one Windows terminal.<br>
+  시리얼 장비와 SSH 서버, SFTP 파일, PowerShell을 한 창에서 다루는 Windows 터미널입니다.</p>
+  <p><a href="#english">English</a> · <a href="#korean">한국어</a> · <a href="https://github.com/murse2000/dalbearXterm/releases/latest">Download / 다운로드</a></p>
+</div>
 
-<img src="assets/icon.png" width="96" alt="달곰 터미널 아이콘">
+![Two SSH sessions showing a device log and a firmware build side by side / 장비 로그와 펌웨어 빌드를 나란히 표시한 SSH 2분할 화면](docs/images/terminals-en.png)
+
+*Captured in the Windows app with two local SSH test sessions. The device readings and build output are sample data.*<br>
+*Windows 앱에서 로컬 SSH 테스트 세션 두 개를 연결해 캡처했습니다. 장비 측정값과 빌드 출력은 설명용 예시입니다.*
+
+> The four-language interface and MCP queue changes shown here are on `main`. They are not included in the original v0.9.7 packages.<br>
+> 이 문서의 4개 언어 UI와 MCP 대기열 개선은 `main` 소스에 반영된 내용입니다. 기존 v0.9.7 배포 파일에는 포함되지 않습니다.
+
+<a id="english"></a>
+
+## English
+
+[Installation](#installation) · [Languages](#languages) · [Connections](#connections) · [Workspace](#workspace) · [AI and MCP](#ai-and-mcp) · [Build and test](#build-and-test)
+
+### Installation
+
+Use the [latest Windows release](https://github.com/murse2000/dalbearXterm/releases/latest) for Windows 10 or 11 x64. The native app uses .NET Framework 4.8, Microsoft Edge WebView2 Runtime and a bundled Rust backend.
+
+| Package | Getting started |
+| --- | --- |
+| `DalbearXterm-win-Setup.exe` | Run the installer. It checks the required runtimes. |
+| `DalbearXterm-win-Portable.zip` | Extract the entire archive and open `current\dalbearXterm.exe`. Keep its supporting files together. |
+
+The v0.9.7 Windows binaries are unsigned. Check the release's `SHA256SUMS` before running a download. **Help → Check for updates** checks for newer versions. Download and installation each require consent. Installation closes connections and restarts the app, so finish any running commands first.
+
+### Languages
+
+On **Home**, choose **한국어**, **English**, **日本語** or **简体中文** in the upper left. Korean is the default. The choice is saved on this PC. Use the house icon to return to Home while sessions are open. Switching languages keeps their connections, terminal buffers, saved names and commands intact.
+
+The application translates its own controls, menus and prompts. Shell output, remote filenames and user input keep their original text. Some backend diagnostics and MCP responses may still appear in Korean.
+
+| Japanese · SSH connection | Simplified Chinese · Workbench |
+| --- | --- |
+| [![SSH setup in Japanese / 일본어 SSH 연결 설정](docs/images/ssh-ja.png)](docs/images/ssh-ja.png) | [![Handoff editor in Simplified Chinese / 중국어 간체 작업 인수인계](docs/images/workbench-zh.png)](docs/images/workbench-zh.png) |
+
+### Connections
+
+Select **+** to open a tab. **Tools** expands the connection bar, Windows menus and controls for the active session. Hide it again to give the terminal more space.
+
+- **Serial** — Connect the device, refresh the port list and choose the COM port. Set the baud rate, data bits, parity, stop bits, flow control and line ending from the device manual. Opening a port can reset some boards. Apply DTR, RTS and BREAK explicitly after connecting. Automatic reconnect requires a USB device that can be identified by its serial number and product information.
+- **SSH** — Enter the host, port and username. Choose a password or an OpenSSH/PEM private key. Verify the fingerprint with the server administrator on first use or after a host key change. Saved sessions retain connection settings and the key path. They omit passwords, key contents and passphrases.
+- **SFTP** — Select a connected SSH tab and open **Files**. Browse to the remote folder, upload or download, and monitor progress. Check the destination before confirming a replacement. The Workbench editor handles UTF-8 files up to 256 KiB on servers supporting POSIX rename. Replacing a file may affect ownership and permissions.
+- **Local PowerShell** — Open a local tab or save a profile with a start directory, environment variables and an optional `.ps1` script. The script runs when the session opens. On Windows, closing or disconnecting a local tab ends the child processes it started, including development servers. Keep the tab open while you need them.
+
+### Workspace
+
+For a firmware test, open a build shell and a device console. Choose **Tools → Split → 2 panes**. Start logging on the device tab, then run the build in the shell. Search for a boot message or select **Filter** to jump to errors, warnings or restarts. Use **HEX** to inspect raw bytes. Highlight rules change the display while preserving copied text and logs.
+
+| Control | What it does |
+| --- | --- |
+| **Ctrl+Shift+T** / **Ctrl+Shift+N** | Open local PowerShell / set up a serial session |
+| **Ctrl+Shift+F** | Search output with case-sensitive and regular-expression options |
+| **Ctrl+Shift+P** | Search saved commands. Type `>` to find app actions. Enter sends the selected command to the active session. |
+| **Ctrl+,** | Adjust font, line height, padding, scrollback, cursor and highlights |
+| **Ctrl+Shift+K** | Open the Workbench for handoff notes, cross-tab search, processes, SSH and tab settings |
+| **F2** / **Alt+← or →** | Rename a tab / move it along the tab strip |
+| **F11** / **Esc** | Enter / leave focus mode |
+| **↗** / **↙** | Detach a terminal to a separate window / bring the same session back |
+
+Split up to four sessions. Drag a divider to resize, double-click to equalize, or swap panes by dragging their headers. **Sessions → Workspaces** saves tab layout, filters and AI assignments. Restoring a workspace can reopen ports and run local startup scripts. SSH asks for authentication. Commands running before the restore are never replayed.
+
+The **Workbench** can import explicit entries from `~/.ssh/config`, forward ports and resume a tmux session. Review the selected servers before sending a command to multiple hosts. Its process view flags suspected orphan processes and sustained resource growth. Warnings alone do not terminate a process.
+
+### AI and MCP
+
+1. In the native Windows app, open **AI → Enable MCP → Copy config**. Add the copied JSON to your local MCP client. The client starts the bridge with `--mcp`. If an older configuration points to `current\dalbear-backend.exe`, replace it with the newly copied configuration.
+2. Pick the intended tab by its `tabId` from `list_tabs`, or right-click a tab to pin it. An AI client can claim one tab with `claim_terminal` and return it with `release_terminal`. Temporary PowerShell tabs close when released or after 90 idle seconds following client disconnection. Manual input or **Keep** retains a tab.
+3. Review the command and target on the approval card. Input, app actions and output sharing have separate permissions. Turn on only the permissions you need. Check selected output for secrets before sharing. The startup options are off by default.
+4. Open **Monitor** to see clients, pending approvals, active requests and processes. **Automation** contains tool presets, event rules and saved workflows. Avoid credentials in saved steps and handoff notes.
+
+**When a command takes a long time**
+
+| Situation | Action |
+| --- | --- |
+| Eight ordinary approvals are already pending | Review or reject old cards. Status queries and cancellation have separate capacity. Cancelling a pending request removes its card. It does not automatically interrupt a running command. |
+| A standalone `run_command` returns `state=running` | Read the `jobId` in the JSON inside `output`. Use `wait_for_job` or `get_job_output` with that ID. Do not resend the command. The default response wait is 45 seconds, configurable via `waitMs` from 1 to 85000 ms. |
+| You need to stop a job | Use `cancel_job` or `cancel_command` from the owning client. The usual input approval checks still apply. Check job status to confirm termination. |
+| A client loses its connection | Reconnect, inspect `list_jobs` and the tab, then decide whether any new action is needed. The app does not replay interrupted commands. |
+
+### Build and test
+
+Use Windows x64, Node.js 22.12 or later, .NET SDK 8, Rust stable with the MSVC target and the Visual Studio C++ build tools. From the repository root in PowerShell, run the following.
+
+```powershell
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm run package:native -- --qa
+$env:DALBEAR_NATIVE_EXE = (Resolve-Path release/qa-win-x64/dalbearXterm.exe).Path
+npm run test:native:languages
+npm run test:mcp-queue
+npm run test:native
+```
+
+The language test uses an isolated profile and a local SSH fixture. Screenshots go to `test-results/languages`. Set `$env:DALBEAR_DOCS = '1'` for that test to refresh the four images under `docs/images`. The label catalog is [src/ui-text.json](src/ui-text.json). Each Korean source string maps to English, Japanese and Simplified Chinese in that order.
+
+---
+
+<a id="korean"></a>
+
+## 한국어
+
+[다운로드](#다운로드) · [기능](#기능) · [AI 작업 영역](#ai-작업-영역) · [빌드와 검증](#빌드와-검증)
+
+![한국어 홈 화면과 왼쪽 위 언어 선택 메뉴 / Korean home screen and language selector](docs/images/home-ko.png)
+
+### 언어 변경과 첫 연결
+
+1. 홈 화면 왼쪽 위의 **한국어**를 눌러 한국어, English, 日本語, 简体中文 중 하나를 선택합니다. 기본값은 한국어이며 다음 실행에도 마지막 선택을 유지합니다.
+2. 이미 터미널을 사용 중이면 상단의 집 모양 버튼으로 홈에 돌아옵니다. 언어를 바꿔도 연결, 스크롤 기록, 세션 이름과 입력한 명령은 유지됩니다.
+3. 장비를 확인하려면 **새 시리얼 연결**에서 COM 포트와 장비 설명서의 통신 조건을 지정합니다. 빌드용 **로컬 터미널**을 하나 더 열고 **도구 → 화면 분할 → 2분할**을 선택하면 장비 출력과 빌드 결과를 함께 볼 수 있습니다.
+4. 앱 메뉴와 설정창은 선택한 언어로 표시됩니다. 터미널 원문과 원격 파일명은 그대로 유지되며, 일부 백엔드 진단 메시지와 MCP 응답은 한국어로 표시될 수 있습니다.
+
+[일본어 SSH 설정 화면](docs/images/ssh-ja.png) · [중국어 간체 작업실 화면](docs/images/workbench-zh.png)
 
 Windows용 시리얼·SSH 장비 개발 터미널입니다. 기본 화면은 한 줄의 탭 바와 터미널로 구성됩니다.
 
@@ -138,7 +257,7 @@ DTR/RTS는 포트를 열 때 드라이버 기본값의 영향을 받습니다. �
 
 AI 선점은 탭을 닫거나 MCP를 끄면 해제됩니다. 연결 신호가 60초 이상 끊어진 AI의 선점도 다음 상태 확인 때 해제됩니다. 선점은 탭 조작 충돌을 막는 기능이며 사용자가 허용한 출력 공유 범위는 변경하지 않습니다.
 
-**AI → MCP 상태 줄**을 펼치면 클라이언트 이름과 PID, 요청 횟수, 최근 처리 시간(승인 대기 포함), 대기 중인 요청 수가 표시됩니다. 클라이언트별로 서로 다른 전송 탭을 지정할 수 있습니다. 탭에는 지정 AI 또는 최근 사용 AI가 표시됩니다. 기존 전체 탭 고정은 먼저 해제하세요. 연결이 끊긴 클라이언트의 탭 지정은 직접 해제할 수 있습니다. 출력 공유 권한은 기존 탭별·전체 공유 설정을 따릅니다.
+**AI → MCP 상태 줄**을 펼치면 클라이언트 이름과 PID, 요청 횟수, 최근 처리 시간(승인 대기 포함), 승인 대기 및 처리 중인 요청 수가 각각 표시됩니다. 클라이언트별로 서로 다른 전송 탭을 지정할 수 있습니다. 탭에는 지정 AI 또는 최근 사용 AI가 표시됩니다. 기존 전체 탭 고정은 먼저 해제하세요. 연결이 끊긴 클라이언트의 탭 지정은 직접 해제할 수 있습니다. 출력 공유 권한은 기존 탭별·전체 공유 설정을 따릅니다.
 
 - `create_connection`에 `{"kind":"local","name":"Codex 빌드"}`를 보내면 임시 PowerShell 탭을 만들고 응답의 `output`에 탭 ID를 반환합니다. 시리얼은 `{"kind":"serial","name":"보드","path":"COM3","baudRate":115200}`처럼 지정합니다. 기본값은 115200, 8N1입니다.
 - SSH는 `kind`를 `ssh`로 지정하고 `name`, `host`, `username`, 선택적으로 `port`와 로컬 개인키 경로 `privateKeyPath`를 보냅니다. 키 경로를 생략하면 앱에서 인증 정보를 입력합니다. 비밀번호나 키 암호를 MCP로 보내지 마세요. 저장한 프로필은 `connect_saved`를 사용하세요.
@@ -160,8 +279,10 @@ Windows 네이티브 앱의 탭 줄 오른쪽 **AI** 버튼을 누르고 **MCP �
 - **모든 앱 조작 승인**을 켜면 이후의 시리얼·SSH 설정 열기, 저장된 세션 연결, 연결 종료, 탭 닫기, 출력 지우기, 파일 선택창 열기 등 앱 조작을 즉시 실행합니다. 이미 대기 중인 요청은 개별 승인으로 남습니다. 버튼을 다시 누르거나 MCP를 끄면 전체 승인이 해제됩니다. 터미널 전송과 출력 공유는 별도이며, 업데이트 다운로드와 설치는 각각 사용자 동의가 필요합니다.
 - **승인 내역 지우기**를 누르면 AI 작업 영역의 실행 내역이 지워집니다. 대기 중인 요청과 터미널 출력에는 계속 접근할 수 있습니다.
 - 터미널 탭을 오른쪽 클릭해 **AI 작업 탭으로 지정**하면 이름이 같은 탭도 고유 ID로 구분하고, MCP 전송에서 대상을 생략할 수 있습니다. 고정한 탭이 닫히면 새 작업 탭을 지정할 때까지 AI 전송을 중지합니다. 승인 카드에는 전송·출력 공유·앱 조작 중 어떤 승인이 대기 중인지 표시합니다.
+- 일반 승인 대기는 앱 전체에서 최대 8건입니다. 이미 승인된 실행은 이 수에 포함되지 않습니다. 대기열이 가득 차도 작업 조회와 중단 요청은 별도로 처리합니다. 중단에도 기존 전송 승인과 작업 소유자 규칙을 적용합니다. AI가 요청을 취소하거나 연결을 닫으면 해당 요청의 승인 카드가 사라집니다. 이미 실행한 명령에 Ctrl+C를 자동 전송하지 않습니다.
 - 읽기 전용 MCP 도구 `list_tabs`는 고정 탭을 `aiPinned`로 표시합니다. 기존 앱 조작의 `list_tabs`는 열린 로컬·SSH·시리얼 탭의 고유 ID, 이름과 연결 상태를 반환합니다. 이름이 같은 탭은 `tabId`로 구분합니다. 고유한 이름은 `target`으로도 지정할 수 있습니다. `read_output`은 지정한 탭에서 최근 40줄 이내의 미리보기만 승인 후 공유합니다. `send_key`로 Enter·Tab·Esc·방향키·Backspace·Ctrl+C·Ctrl+D를, `send_hex`로 HEX 바이트를 보낼 수 있습니다. `reconnect`와 `clear_terminal`도 대상 탭을 지정해 요청합니다.
-- `run_command`는 입력을 받을 준비가 된 로컬 PowerShell 탭에서 한 줄을 실행합니다. 터미널에 명령과 실행 과정이 표시되고, MCP에는 해당 명령의 출력과 종료 코드가 반환됩니다. 대상과 전송 승인은 기존 규칙을 따릅니다. 시간 초과는 명령을 중단하지 않습니다.
+- `run_command`는 입력을 받을 준비가 된 로컬 PowerShell 탭에서 한 줄을 실행합니다. 대상과 전송 승인은 기존 규칙을 따릅니다. 보통 명령 출력과 종료 코드가 반환됩니다. 단독 호출은 기본 45초(`waitMs`로 1~85000ms 지정) 안에 완료되지 않거나 승인 대기로 응답 기한이 임박하면 `exitCode` 없이 `output`에 `state=running`과 `jobId`를 담은 JSON을 반환합니다. 같은 명령을 다시 보내지 말고 `wait_for_job`이나 `get_job_output`으로 결과를 확인하세요. 명령 시작 확인 후 최대 24시간 추적합니다. 일괄 실행과 워크플로우의 제한 시간은 유지됩니다.
+- 응답이 끊기거나 완료 확인에 실패하면 `get_terminal_state` 또는 `list_jobs`로 먼저 확인하세요. `unknown`은 실행 결과를 확정할 수 없는 상태입니다. 탭의 실제 출력과 파일 변경 여부를 확인한 뒤 재시도를 결정하세요.
 - `run_command_async`에 로컬 PowerShell의 `tabId`, 한 줄 `command`를 지정하면 전송 승인 후 `jobId`를 반환합니다. 작업이 보관된 동안 같은 AI가 동일한 `requestKey`로 재시도하면 기존 결과를 사용합니다. 다른 탭에서는 동시에 작업할 수 있습니다.
 - `list_jobs`로 자신의 작업을 찾고 `get_job_output`에 `jobId`를 보냅니다. `more`가 참이면 `nextOffset`을 다음 요청의 `offset`에 넣습니다. `wait_for_job`은 기본 10초, 최대 60초 동안 기다립니다. `cancel_job`은 `tabId`와 `jobId`가 일치하는 실행 작업에 Ctrl+C를 보냅니다. 종료 여부는 작업 상태로 확인하세요.
 - 작업별 최근 262,144 UTF-16 코드 단위를 메모리에 보관합니다. 오래된 출력은 `truncated`로 표시합니다. 최근 완료 작업 32건과 실행 작업을 유지하며 MCP를 끄면 조회 기록을 비웁니다. 비동기 작업의 종료 확인은 최대 24시간이며 제한 시간에 도달해도 프로세스를 강제 종료하지 않습니다.
@@ -209,6 +330,8 @@ npm run test:updates
 npm run test:updates:integration
 npm run test:native
 npm run test:native:display
+npm run test:native:languages
+npm run test:mcp-queue
 node tests/native-backend.cjs
 npm run test:ui
 npm run test:ui:palette

@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 static class AppTheme {
+  public static Func<string, string> T = text => text;
   public static bool Dark { get; private set; }
   public static Color Background { get { return ColorTranslator.FromHtml(Dark ? "#25262a" : "#f3f3f5"); } }
   public static Color Foreground { get { return ColorTranslator.FromHtml(Dark ? "#f2f2f5" : "#202024"); } }
@@ -76,7 +77,7 @@ static class AppTheme {
     form.ClientSize = new Size(size.Width, size.Height + h);
     var caption = new Label { Dock = DockStyle.Top, Height = h, Text = form.Text,
       TextAlign = ContentAlignment.MiddleCenter, Font = new Font(form.Font, FontStyle.Bold), AutoEllipsis = true };
-    var close = new Button { AccessibleName = "닫기", TabStop = false, Size = new Size(28,28), Location = new Point(6,(h-28)/2) };
+    var close = new Button { AccessibleName = AppTheme.T("닫기"), TabStop = false, Size = new Size(28,28), Location = new Point(6,(h-28)/2) };
     close.Paint += delegate(object sender, PaintEventArgs e) {
       e.Graphics.Clear(Background);
       e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -109,10 +110,10 @@ static class AppTheme {
       layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
       layout.Controls.Add(new TextBox { Text = text.Replace("\r\n", "\n").Replace("\n", Environment.NewLine), Multiline = true, ReadOnly = true, BorderStyle = BorderStyle.None, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12) });
       var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, Margin = new Padding(0) };
-      var cancel = new Button { Text = buttons == MessageBoxButtons.YesNo ? "아니요" : "확인", DialogResult = buttons == MessageBoxButtons.YesNo ? DialogResult.No : DialogResult.OK, AutoSize = true, MinimumSize = new Size(80, 30) };
+      var cancel = new Button { Text = buttons == MessageBoxButtons.YesNo ? AppTheme.T("아니요") : AppTheme.T("확인"), DialogResult = buttons == MessageBoxButtons.YesNo ? DialogResult.No : DialogResult.OK, AutoSize = true, MinimumSize = new Size(80, 30) };
       footer.Controls.Add(cancel); form.CancelButton = cancel; form.AcceptButton = cancel;
       if (buttons == MessageBoxButtons.YesNo) {
-        var yes = new Button { Text = "예", DialogResult = DialogResult.Yes, AutoSize = true, MinimumSize = new Size(80, 30) }; footer.Controls.Add(yes);
+        var yes = new Button { Text = AppTheme.T("예"), DialogResult = DialogResult.Yes, AutoSize = true, MinimumSize = new Size(80, 30) }; footer.Controls.Add(yes);
         if (defaultButton != MessageBoxDefaultButton.Button2) form.AcceptButton = yes;
       }
       layout.Controls.Add(footer); form.Controls.Add(layout); Sheet(form); Apply(form); form.ActiveControl = (Control)form.AcceptButton;

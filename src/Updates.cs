@@ -45,8 +45,8 @@ public sealed class UpdateConsent {
 sealed class UpdateDialog : Form {
   readonly UpdateConsent update;
   readonly Action restart;
-  readonly Button primary = new Button { Text = "동의하고 다운로드", AutoSize = true };
-  readonly Button later = new Button { Text = "나중에", AutoSize = true };
+  readonly Button primary = new Button { Text = AppTheme.T("동의하고 다운로드"), AutoSize = true };
+  readonly Button later = new Button { Text = AppTheme.T("나중에"), AutoSize = true };
   readonly Label status = new Label { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 6) };
   readonly ProgressBar progress = new ProgressBar { Dock = DockStyle.Fill, Height = 15, Margin = new Padding(0, 0, 0, 10) };
   readonly CancellationTokenSource cancellation = new CancellationTokenSource();
@@ -54,18 +54,18 @@ sealed class UpdateDialog : Form {
   public UpdateDialog(UpdateConsent update, Action restart, Action<string> report = null) {
     this.update = update; this.restart = restart;
     Font = new Font("Malgun Gothic", 10F);
-    Text = "dalbearXterm 업데이트"; ClientSize = new Size(620, 500); MinimumSize = new Size(540, 440);
+    Text = AppTheme.T("dalbearXterm 업데이트"); ClientSize = new Size(620, 500); MinimumSize = new Size(540, 440);
     MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
     var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Padding = new Padding(16) };
     layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
     for (var row = 0; row < 6; row++) layout.RowStyles.Add(new RowStyle(row == 2 ? SizeType.Percent : SizeType.AutoSize, row == 2 ? 100 : 0));
     var version = update.Candidate.TargetFullRelease.Version;
-    layout.Controls.Add(new Label { Text = "새 버전 " + version + "을 사용할 수 있습니다.", Font = new Font(Font, FontStyle.Bold), AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10) });
-    layout.Controls.Add(new Label { Text = "다운로드와 설치는 각각 동의한 경우에만 진행합니다.\n나중에를 누르거나 창을 닫으면 자동 설치하지 않습니다.", AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12) });
+    layout.Controls.Add(new Label { Text = AppTheme.T("새 버전 ") + version + " " + AppTheme.T("을 사용할 수 있습니다."), Font = new Font(Font, FontStyle.Bold), AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10) });
+    layout.Controls.Add(new Label { Text = AppTheme.T("다운로드와 설치는 각각 동의한 경우에만 진행합니다.\n나중에를 누르거나 창을 닫으면 자동 설치하지 않습니다."), AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 12) });
     // Windows 텍스트 상자가 GitHub의 LF 줄바꿈도 문단과 항목으로 표시하도록 변환한다.
-    var notes = (update.Candidate.TargetFullRelease.NotesMarkdown ?? "릴리즈 정보가 없습니다.").Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", Environment.NewLine);
-    layout.Controls.Add(new TextBox { Text = notes, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window, Margin = new Padding(0, 0, 0, 10), AccessibleName = "업데이트 내역" });
-    status.Text = "다운로드 대기 중"; layout.Controls.Add(status); layout.Controls.Add(progress);
+    var notes = (update.Candidate.TargetFullRelease.NotesMarkdown ?? AppTheme.T("릴리즈 정보가 없습니다.")).Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", Environment.NewLine);
+    layout.Controls.Add(new TextBox { Text = notes, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, BackColor = SystemColors.Window, Margin = new Padding(0, 0, 0, 10), AccessibleName = AppTheme.T("업데이트 내역") });
+    status.Text = AppTheme.T("다운로드 대기 중"); layout.Controls.Add(status); layout.Controls.Add(progress);
     var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0) }; buttons.Controls.Add(primary); buttons.Controls.Add(later); layout.Controls.Add(buttons); Controls.Add(layout);
     ActiveControl = later;
     AppTheme.Sheet(this);
@@ -75,19 +75,19 @@ sealed class UpdateDialog : Form {
     primary.Click += async delegate {
       if (downloading) return;
       if (update.Downloaded) {
-        var consent = AppTheme.ShowMessage(this, "모든 시리얼·SSH·로컬 셸 연결을 종료하고 업데이트한 뒤 재시작할까요?\n설정과 저장된 세션은 유지됩니다.", "업데이트 설치 동의", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        var consent = AppTheme.ShowMessage(this, AppTheme.T("모든 시리얼·SSH·로컬 셸 연결을 종료하고 업데이트한 뒤 재시작할까요?\n설정과 저장된 세션은 유지됩니다."), AppTheme.T("업데이트 설치 동의"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         if (update.ApproveInstall(consent)) { primary.Enabled = false; later.Enabled = false; restart(); }
         return;
       }
-      if (report != null) report("다운로드 중");
-      downloading = true; primary.Enabled = false; later.Text = "다운로드 취소"; status.Text = "다운로드·무결성 검사 중…";
+      if (report != null) report(AppTheme.T("다운로드 중"));
+      downloading = true; primary.Enabled = false; later.Text = AppTheme.T("다운로드 취소"); status.Text = AppTheme.T("다운로드·무결성 검사 중…");
       var reporter = new Progress<int>(percent => { if (!IsDisposed) progress.Value = Math.Max(0, Math.Min(100, percent)); });
       try {
         await update.DownloadAsync(true, percent => ((IProgress<int>)reporter).Report(percent), cancellation.Token);
-        if (report != null) report("다운로드 완료 · 설치 승인 대기");
-        if (!IsDisposed) { status.Text = "검사가 끝났습니다. 설치에 동의하면 연결을 종료하고 재시작합니다."; primary.Text = "설치하고 재시작"; later.Text = "나중에"; }
-      } catch (OperationCanceledException) { if (report != null) report("다운로드 취소"); }
-      catch (Exception error) { if (report != null) report("다운로드 실패"); if (!IsDisposed) { status.Text = "업데이트 실패: " + error.Message; later.Text = "나중에"; } }
+        if (report != null) report(AppTheme.T("다운로드 완료 · 설치 승인 대기"));
+        if (!IsDisposed) { status.Text = AppTheme.T("검사가 끝났습니다. 설치에 동의하면 연결을 종료하고 재시작합니다."); primary.Text = AppTheme.T("설치하고 재시작"); later.Text = AppTheme.T("나중에"); }
+      } catch (OperationCanceledException) { if (report != null) report(AppTheme.T("다운로드 취소")); }
+      catch (Exception error) { if (report != null) report(AppTheme.T("다운로드 실패")); if (!IsDisposed) { status.Text = AppTheme.T("업데이트 실패: ") + error.Message; later.Text = AppTheme.T("나중에"); } }
       finally { downloading = false; if (!IsDisposed) primary.Enabled = true; }
     };
   }

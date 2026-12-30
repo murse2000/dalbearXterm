@@ -5,6 +5,7 @@
     "moduleResolution": "Node16",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "strict": true,
+    "resolveJsonModule": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
     "ignoreDeprecations": "6.0",

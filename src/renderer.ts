@@ -1,3 +1,5 @@
+import { bindMarkup, initLanguage, refreshMarkup } from './language';
+import { formatUi, tr } from './i18n';
 import { RepeatGuard, TemporaryTabs, scrollbackLines } from './runtime-guards';
 import { runPowerShell } from './powershell';
 import { findNext, refreshSearchColors, buildSearchBar, recordHistory, browseHistory } from './terminal-controls';
@@ -34,6 +36,7 @@ function applyPadding() { document.documentElement.style.setProperty('--terminal
 applyPadding();
 declare global { interface Window { terminal: Api } }
 const api = window.terminal;
+initLanguage(value => api.setLanguage(value));
 const records = new Records();
 const workspaceTabs = new WorkspaceTabs();
 const element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -118,7 +121,7 @@ function homeBackground(target: HTMLElement, background: string | null): void {
 }
 function applyHomeAppearance(appearance: HomeAppearance): void {
   homeAppearance = appearance; homeBackground(element('empty'), appearance.background);
-  const logo = element<HTMLImageElement>('home-logo'); logo.src = appearance.logoDataUrl || 'icon.svg'; logo.alt = appearance.logoDataUrl ? '사용자 지정 홈 로고' : '달곰 터미널';
+  const logo = element<HTMLImageElement>('home-logo'); logo.src = appearance.logoDataUrl || 'icon.svg'; logo.alt = appearance.logoDataUrl ? tr('사용자 지정 홈 로고') : tr('달곰 터미널');
   element<HTMLButtonElement>('customize-home').disabled = false;
 }
 async function loadCommands(): Promise<void> {
@@ -137,10 +140,10 @@ function renderCommandPaletteList(): void {
   const filter = value('command-palette-filter').toLowerCase();
   if (filter.startsWith('>')) {
     const query = filter.slice(1).trim();
-    const actions = paletteTools.filter(([id, title]) => element(id) && !element(id).hidden && title.toLowerCase().includes(query));
+    const actions = paletteTools.filter(([id, title]) => element(id) && !element(id).hidden && tr(title).toLowerCase().includes(query));
     if (commandPaletteSelection >= actions.length) commandPaletteSelection = 0;
     actions.forEach(([id, title], index) => {
-      const row = button(title, () => {
+      const row = button(tr(title), () => {
         commandPaletteSelection = index;
         list.querySelector('.selected')?.classList.remove('selected');
         row.classList.add('selected');
@@ -151,12 +154,12 @@ function renderCommandPaletteList(): void {
       row.ondblclick = () => { void run(() => executeCommand('>' + id)); };
       list.append(row);
     });
-    if (!actions.length) list.textContent = '일치하는 앱 기능이 없습니다.';
+    if (!actions.length) list.textContent = tr('일치하는 앱 기능이 없습니다.');
     return;
   }
   const filtered = commands.filter(command => `${command.name} ${command.body}`.toLowerCase().includes(filter));
   if (!filtered.length) {
-    const empty = document.createElement('div'); empty.className = 'profile-empty'; empty.textContent = commands.length ? '검색 결과가 없습니다.' : '저장된 명령이 없습니다. 라이브러리에서 추가하세요.'; list.append(empty);
+    const empty = document.createElement('div'); empty.className = 'profile-empty'; empty.textContent = commands.length ? tr('검색 결과가 없습니다.') : tr('저장된 명령이 없습니다. 라이브러리에서 추가하세요.'); list.append(empty);
     commandPaletteSelection = 0;
     return;
   }
@@ -191,7 +194,7 @@ async function executeCommand(commandId: string): Promise<void> {
     return;
   }
   const target = !homeSelected && activeId ? views.get(activeId) : undefined;
-  if (!target || target.state !== 'connected') { toast('먼저 세션을 연결하세요.'); return; }
+  if (!target || target.state !== 'connected') { toast(tr('먼저 세션을 연결하세요.')); return; }
   const saved = commands.find(item => item.id === commandId);
   keepTemporary(target.id);
   await api.runCommand(commandId, target.id);
@@ -200,12 +203,12 @@ async function executeCommand(commandId: string): Promise<void> {
 }
 function renderCommandLibraryList(): void {
   const list = element('command-library-list'); list.replaceChildren();
-  if (!commands.length) { const empty = document.createElement('li'); empty.className = 'profile-empty'; empty.textContent = '저장된 명령이 없습니다.'; list.append(empty); return; }
+  if (!commands.length) { const empty = document.createElement('li'); empty.className = 'profile-empty'; empty.textContent = tr('저장된 명령이 없습니다.'); list.append(empty); return; }
   for (const command of commands) {
     const item = document.createElement('li'); item.className = 'command-library-row';
     const label = document.createElement('div'); const name = document.createElement('strong'); name.textContent = command.name; const body = document.createElement('small'); body.textContent = command.mode === 'hex' ? `${command.body} · HEX` : `${command.body}${command.eol !== 'none' ? ` · ${command.eol.toUpperCase()}` : ''}`; label.append(name, body);
-    const edit = button('편집', () => fillCommandForm(command));
-    const remove = button('삭제', async () => { if (confirm(`저장된 명령 "${command.name}"을 삭제할까요?`)) { commands = await api.deleteCommand(command.id); renderCommandPaletteList(); renderCommandLibraryList(); } });
+    const edit = button(tr('편집'), () => fillCommandForm(command));
+    const remove = button(tr('삭제'), async () => { if (confirm(formatUi('저장된 명령 "{0}"을 삭제할까요?', command.name))) { commands = await api.deleteCommand(command.id); renderCommandPaletteList(); renderCommandLibraryList(); } });
     item.append(label, edit, remove); list.append(item);
   }
 }
@@ -217,7 +220,7 @@ function fillCommandForm(command: SavedCommand | null): void {
   input('command-body').value = command?.body || '';
   element<HTMLButtonElement>('command-library-delete').hidden = !command;
   element('command-library-error').textContent = '';
-  element('command-library-form-title').textContent = command ? '명령 편집' : '새 명령';
+  element('command-library-form-title').textContent = command ? tr('명령 편집') : tr('새 명령');
 }
 function openCommandLibrary(command: SavedCommand | null = null): void {
   fillCommandForm(command);
@@ -229,16 +232,16 @@ async function submitCommand(): Promise<void> {
   const body = input('command-body').value;
   const mode = value('command-mode') as 'text' | 'hex';
   try { encodeSend(body, mode, value('command-eol')); }
-  catch (error) { element('command-library-error').textContent = (error as Error).message; return; }
+  catch (error) { element('command-library-error').textContent = tr((error as Error).message); return; }
   try {
     commands = await api.saveCommand({ id: value('command-id'), name: value('command-name').trim(), body, mode, eol: value('command-eol') as 'none' | 'cr' | 'lf' | 'crlf' });
     renderCommandPaletteList(); renderCommandLibraryList();
     element<HTMLDialogElement>('command-library-dialog').close();
-  } catch (error) { element('command-library-error').textContent = (error as Error).message; }
+  } catch (error) { element('command-library-error').textContent = tr((error as Error).message); }
 }
 async function deleteCurrentCommand(): Promise<void> {
   const id = value('command-id'); if (!id) return;
-  if (!confirm('이 저장된 명령을 삭제할까요?')) return;
+  if (!confirm(tr('이 저장된 명령을 삭제할까요?'))) return;
   commands = await api.deleteCommand(id);
   renderCommandPaletteList(); renderCommandLibraryList();
   element<HTMLDialogElement>('command-library-dialog').close();
@@ -271,7 +274,7 @@ function readDisplayForm(): Display {
 function previewDisplay(): void {
   let next: Display;
   try { next = readDisplayForm(); }
-  catch { element('terminal-settings-error').textContent = '글꼴·글자 크기·줄 간격·스크롤백 값을 확인하세요.'; return; }
+  catch { element('terminal-settings-error').textContent = tr('글꼴·글자 크기·줄 간격·스크롤백 값을 확인하세요.'); return; }
   element('terminal-settings-error').textContent = '';
   displayDraft = next;
   updateDisplayPreview();
@@ -285,14 +288,14 @@ function resetHighlightEditor(): void {
   input('highlight-case').checked = false;
   input('highlight-regex').checked = false;
   input('highlight-enabled').checked = true;
-  element('highlight-apply').textContent = '추가';
+  element('highlight-apply').textContent = tr('추가');
   element('terminal-settings-error').textContent = '';
 }
 function renderHighlightList(): void {
   const list = element('highlight-list'); list.replaceChildren();
   element('highlight-count').textContent = String(highlightDraft.length);
   if (!highlightDraft.length) {
-    const empty = document.createElement('li'); empty.className = 'profile-empty'; empty.textContent = '등록된 키워드가 없습니다.'; list.append(empty);
+    const empty = document.createElement('li'); empty.className = 'profile-empty'; empty.textContent = tr('등록된 키워드가 없습니다.'); list.append(empty);
     return;
   }
   for (const item of highlightDraft) {
@@ -300,18 +303,18 @@ function renderHighlightList(): void {
     const chip = document.createElement('span'); chip.className = 'highlight-chip'; chip.style.background = item.color; chip.title = item.color;
     const label = document.createElement('div'); const pattern = document.createElement('strong'); pattern.textContent = item.pattern;
     const meta = document.createElement('small');
-    meta.textContent = [item.regex ? '정규식' : '텍스트', item.caseSensitive ? '대소문자 구분' : '대소문자 무시', item.enabled ? '사용' : '사용 안 함'].join(' · ');
+    meta.textContent = [item.regex ? tr('정규식') : tr('텍스트'), item.caseSensitive ? tr('대소문자 구분') : tr('대소문자 무시'), item.enabled ? tr('사용') : tr('사용 안 함')].join(' · ');
     label.append(pattern, meta);
-    const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.checked = item.enabled; toggle.ariaLabel = `${item.pattern} 사용`;
+    const toggle = document.createElement('input'); toggle.type = 'checkbox'; toggle.checked = item.enabled; toggle.ariaLabel = `${item.pattern} ${tr('사용')}`;
     toggle.addEventListener('change', () => { item.enabled = toggle.checked; renderHighlightList(); });
-    const edit = button('편집', () => {
+    const edit = button(tr('편집'), () => {
       highlightEditingId = item.id;
       set('highlight-pattern', item.pattern); set('highlight-color', item.color);
       input('highlight-case').checked = item.caseSensitive; input('highlight-regex').checked = item.regex; input('highlight-enabled').checked = item.enabled;
-      element('highlight-apply').textContent = '수정';
+      element('highlight-apply').textContent = tr('수정');
       input('highlight-pattern').focus();
     });
-    const remove = button('삭제', () => {
+    const remove = button(tr('삭제'), () => {
       highlightDraft = highlightDraft.filter(entry => entry.id !== item.id);
       if (highlightEditingId === item.id) resetHighlightEditor();
       renderHighlightList();
@@ -332,7 +335,7 @@ function applyHighlightEditor(): void {
     highlightSchema.parse(candidate);
     if (candidate.regex) new RegExp(candidate.pattern);
   } catch {
-    element('terminal-settings-error').textContent = '키워드와 색상을 확인하세요. 정규식은 문법이 올바라야 합니다.';
+    element('terminal-settings-error').textContent = tr('키워드와 색상을 확인하세요. 정규식은 문법이 올바라야 합니다.');
     return;
   }
   highlightDraft = [...highlightDraft.filter(item => item.id !== candidate.id), candidate];
@@ -358,7 +361,7 @@ function closeTerminalSettings(revert: boolean): void {
 async function saveTerminalSettings(): Promise<void> {
   let next: Display;
   try { next = readDisplayForm(); }
-  catch { element('terminal-settings-error').textContent = '글꼴·글자 크기·줄 간격·스크롤백 값을 확인하세요.'; return; }
+  catch { element('terminal-settings-error').textContent = tr('글꼴·글자 크기·줄 간격·스크롤백 값을 확인하세요.'); return; }
   element('terminal-settings-error').textContent = '';
   display = await api.setDisplay(next);
   padding = Number(value('display-padding'));
@@ -379,14 +382,14 @@ async function saveTerminalSettings(): Promise<void> {
   applyDisplay(display);
   for (const view of views.values()) { disposeAllHighlights(view); refreshHighlights(view, true); }
   element<HTMLDialogElement>('terminal-settings-dialog').close();
-  toast(project ? '강조 규칙을 적용했습니다. 작업 공간에 유지하려면 같은 이름으로 다시 저장하세요.' : '터미널 설정을 저장했습니다.');
+  toast(project ? tr('강조 규칙을 적용했습니다. 작업 공간에 유지하려면 같은 이름으로 다시 저장하세요.') : tr('터미널 설정을 저장했습니다.'));
 }
 function renderHomePreview(): void {
   homeBackground(element('home-preview'), homeDraft.background);
   set('home-background', homeDraft.background || getComputedStyle(element('empty')).getPropertyValue('--surface').trim());
-  element('home-background-value').textContent = homeDraft.background?.toUpperCase() || '테마 기본색';
+  element('home-background-value').textContent = homeDraft.background?.toUpperCase() || tr('테마 기본색');
   element<HTMLImageElement>('home-logo-preview').src = homeDraft.logoDataUrl || 'icon.svg';
-  element('home-logo-status').textContent = homeDraft.logoDataUrl ? '사용자 로고' : '기본 로고';
+  element('home-logo-status').textContent = homeDraft.logoDataUrl ? tr('사용자 로고') : tr('기본 로고');
 }
 function homeBusy(busy: boolean): void {
   for (const control of element('home-appearance-form').querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button')) {
@@ -397,7 +400,7 @@ function showHomeAppearance(): void {
   homeDraft = { ...homeAppearance }; homeLogoRequest++; homeBusy(false); input('home-logo-file').value = ''; element('home-appearance-error').textContent = '';
   renderHomePreview(); element<HTMLDialogElement>('home-appearance-dialog').showModal(); element('home-background').focus();
 }
-function toast(message: string): void { element('toast').textContent = message; element('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { element('toast').hidden = true; }, 7000); }
+function toast(message: string): void { element('toast').textContent = tr(message); element('toast').hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { element('toast').hidden = true; }, 7000); }
 async function run(action: () => Promise<unknown>): Promise<void> { try { await action(); } catch (error) { toast((error as Error).message); } }
 function button(text: string, action: () => unknown, title = text): HTMLButtonElement {
   const result = document.createElement('button'); result.type = 'button'; result.textContent = text; result.title = title; result.addEventListener('click', () => { void run(async () => { await action(); }); }); return result;
@@ -411,16 +414,16 @@ function renderProfiles(): void {
   const list = element('profiles'); list.replaceChildren();
   element('profile-count').textContent = String(profiles.length);
   const filtered = profiles.filter(profile => `${profile.name} ${description(profile)}`.toLowerCase().includes(value('profile-filter').toLowerCase()));
-  if (!filtered.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = profiles.length ? '검색 결과가 없습니다.' : '자주 사용하는 연결을 저장하면\n여기에서 다시 열 수 있습니다.'; list.append(text); }
+  if (!filtered.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = profiles.length ? tr('검색 결과가 없습니다.') : tr('자주 사용하는 연결을 저장하면\n여기에서 다시 열 수 있습니다.'); list.append(text); }
   for (const profile of filtered) {
     const row = document.createElement('div'); row.className = 'profile';
     const open = button('', () => profile.kind === 'local' ? connect(profile, {}) : showDialog(profile.kind, profile)); open.className = 'profile-open';
     const icon = document.createElement('span'); icon.className = 'kind-icon'; icon.textContent = profile.kind === 'serial' ? '↔' : profile.kind === 'ssh' ? '›_' : '⌘';
     const content = document.createElement('div'); const title = document.createElement('strong'); title.textContent = profile.name; const detail = document.createElement('small'); detail.textContent = description(profile); content.append(title, detail); open.append(icon, content);
-    const remove = button('×', async () => { if (confirm(`저장된 세션 "${profile.name}"을 삭제할까요?`)) { profiles = await api.deleteProfile(profile.id); renderProfiles(); } }, '저장된 세션 삭제'); remove.className = 'icon-button';
+    const remove = button('×', async () => { if (confirm(formatUi('저장된 세션 "{0}"을 삭제할까요?', profile.name))) { profiles = await api.deleteProfile(profile.id); renderProfiles(); } }, tr('저장된 세션 삭제')); remove.className = 'icon-button';
     row.append(open);
     if (profile.kind === 'local') {
-      const edit = button('✎', () => showDialog('local', profile), '로컬 세션 설정 편집'); edit.className = 'icon-button'; row.append(edit);
+      const edit = button('✎', () => showDialog('local', profile), tr('로컬 세션 설정 편집')); edit.className = 'icon-button'; row.append(edit);
     }
     row.append(remove); list.append(row);
   }
@@ -429,7 +432,7 @@ function renderProfiles(): void {
     const open = button(profile.name, () => profile.kind === 'local' ? connect(profile, {}) : showDialog(profile.kind, profile));
     const detail = document.createElement('small'); detail.textContent = description(profile); open.append(detail); home.append(open);
   }
-  if (!profiles.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = '저장된 세션이 없습니다. 새 연결을 만들고 세션을 저장하세요.'; home.append(text); }
+  if (!profiles.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = tr('저장된 세션이 없습니다. 새 연결을 만들고 세션을 저장하세요.'); home.append(text); }
 }
 async function refreshPorts(): Promise<void> {
   const refreshed = await api.ports();
@@ -437,12 +440,12 @@ async function refreshPorts(): Promise<void> {
   const device = input('serial-auto-reconnect').checked ? ports.find(port => port.path === selected)?.usbDevice : undefined;
   ports = refreshed;
   const list = element('ports'); list.replaceChildren();
-  if (!ports.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = '사용 가능한 포트가 없습니다.'; list.append(text); }
+  if (!ports.length) { const text = document.createElement('div'); text.className = 'profile-empty'; text.textContent = tr('사용 가능한 포트가 없습니다.'); list.append(text); }
   for (const port of ports) {
     const item = document.createElement('div'); item.className = 'port'; item.tabIndex = 0; item.role = 'button';
     const dot = document.createElement('span'); dot.className = 'port-indicator'; const title = document.createElement('div'); title.textContent = port.path;
-    const detail = document.createElement('small'); detail.textContent = port.manufacturer || '시리얼 장치'; title.append(detail); item.append(dot, title);
-    const open = () => { showDialog('serial'); set('serial-port', port.path); set('session-name', `${port.path} 콘솔`); };
+    const detail = document.createElement('small'); detail.textContent = port.manufacturer || tr('시리얼 장치'); title.append(detail); item.append(dot, title);
+    const open = () => { showDialog('serial'); set('serial-port', port.path); set('session-name', `${port.path} ${tr('콘솔')}`); };
     item.addEventListener('click', open); item.addEventListener('keydown', event => { if (event.key === 'Enter') open(); }); list.append(item);
   }
   populatePorts(selected, device);
@@ -455,8 +458,8 @@ function populatePorts(selected = '', device?: PortInfo['usbDevice']): void {
   }
   const select = element<HTMLSelectElement>('serial-port'); select.replaceChildren();
   for (const port of ports) select.add(new Option(`${port.path}${port.manufacturer ? ` · ${port.manufacturer}` : ''}`, port.path));
-  if (selected && !ports.some(port => port.path === selected)) select.add(new Option(`${selected} (현재 감지되지 않음)`, selected));
-  if (!select.options.length) select.add(new Option('포트를 연결하고 새로고침하세요', ''));
+  if (selected && !ports.some(port => port.path === selected)) select.add(new Option(`${selected} ${tr('(현재 감지되지 않음)')}`, selected));
+  if (!select.options.length) select.add(new Option(tr('포트를 연결하고 새로고침하세요'), ''));
   select.value = selected;
 }
 function showDialog(kind: Profile['kind'], profile?: Profile): void {
@@ -464,8 +467,8 @@ function showDialog(kind: Profile['kind'], profile?: Profile): void {
   input('save-session').disabled = false;
   element<HTMLButtonElement>('save-only').disabled = false;
   set('profile-id', profile?.id || crypto.randomUUID()); set('connection-kind', kind);
-  set('session-name', profile?.name || { serial: '시리얼 콘솔', ssh: 'SSH 서버', local: '로컬 PowerShell' }[kind]);
-  element('dialog-title').textContent = { serial: '시리얼 연결', ssh: 'SSH 연결', local: '로컬 세션 설정' }[kind];
+  set('session-name', profile?.name || { serial: tr('시리얼 콘솔'), ssh: tr('SSH 서버'), local: tr('로컬 PowerShell') }[kind]);
+  element('dialog-title').textContent = { serial: tr('시리얼 연결'), ssh: tr('SSH 연결'), local: tr('로컬 세션 설정') }[kind];
   element('serial-fields').hidden = kind !== 'serial'; element('ssh-fields').hidden = kind !== 'ssh'; element('local-fields').hidden = kind !== 'local';
   element<HTMLSelectElement>('serial-port').required = kind === 'serial'; input('baud-rate').required = kind === 'serial';
   for (const name of ['ssh-host', 'ssh-user']) input(name).required = kind === 'ssh';
@@ -490,7 +493,7 @@ function readProfile(): Profile {
   if (value('connection-kind') === 'serial') {
     const path = value('serial-port');
     const usbDevice = input('serial-auto-reconnect').checked ? ports.find(port => port.path === path)?.usbDevice : undefined;
-    if (input('serial-auto-reconnect').checked && !usbDevice) throw new Error('자동 재연결에는 USB 일련번호가 있는 포트를 선택하세요.');
+    if (input('serial-auto-reconnect').checked && !usbDevice) throw new Error(tr('자동 재연결에는 USB 일련번호가 있는 포트를 선택하세요.'));
     return profileSchema.parse({ ...base, kind: 'serial', path, baudRate: Number(value('baud-rate')), dataBits: Number(value('data-bits')), stopBits: Number(value('stop-bits')), parity: value('parity'), flowControl: value('flow-control'), eol: value('eol'), localEcho: input('local-echo').checked, usbDevice });
   }
   return profileSchema.parse({ ...base, kind: 'ssh', host: value('ssh-host'), port: Number(value('ssh-port')), username: value('ssh-user'), auth: value('ssh-auth'), privateKeyPath: value('ssh-key') });
@@ -517,7 +520,7 @@ async function submit(connectNow: boolean): Promise<void> {
     }
   } catch (error) {
     restore?.();
-    if (element<HTMLDialogElement>('connection-dialog').open) element('form-error').textContent = (error as Error).message; else toast((error as Error).message);
+    if (element<HTMLDialogElement>('connection-dialog').open) element('form-error').textContent = tr((error as Error).message); else toast((error as Error).message);
   }
 }
 function fit(view: View): void {
@@ -682,7 +685,7 @@ function startTabRename(view: View): void {
   if (!tab || !name) return;
   renamingId = view.id; tab.draggable = false;
   const input = document.createElement('input');
-  input.className = 'tab-rename'; input.value = view.label; input.maxLength = 40; input.ariaLabel = '세션 이름';
+  input.className = 'tab-rename'; input.value = view.label; input.maxLength = 40; input.ariaLabel = tr('세션 이름');
   name.replaceWith(input);
   input.focus(); input.select();
   let done = false;
@@ -712,7 +715,7 @@ function renderTab(view: View, home: boolean): HTMLElement {
   tab.classList.toggle('ai-running', runningAiCommands.has(view.id));
   tab.dataset.sessionId = view.id; tab.tabIndex = 0; tab.draggable = true;
   tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(active));
-  tab.title = `${view.label} · ${description(view.profile)}\n드래그로 순서 변경 · 더블클릭 또는 F2로 이름 변경`;
+  tab.title = `${view.label} · ${description(view.profile)}\n${tr('드래그로 순서 변경 · 더블클릭 또는 F2로 이름 변경')}`;
   const dot = document.createElement('span'); dot.className = `state-dot ${view.state}`;
   const name = document.createElement('span'); name.className = 'tab-name'; name.textContent = view.label;
   const tag=tags.get(view.id);
@@ -725,16 +728,16 @@ function renderTab(view: View, home: boolean): HTMLElement {
     const b=view.term.buffer.active;
     tab.title=localStorage.getItem('dx.preview')==='true'?hint+'\n'+[2,1,0].map(i=>b.getLine(b.baseY+b.cursorY-i)?.translateToString(true).slice(0,120)).join('\n'):hint;
   };
-  const close = document.createElement('span'); close.textContent = '×'; close.className = 'close'; close.title = '세션 닫기'; close.setAttribute('role', 'button'); close.ariaLabel = '세션 닫기';
+  const close = document.createElement('span'); close.textContent = '×'; close.className = 'close'; close.title = tr('세션 닫기'); close.setAttribute('role', 'button'); close.ariaLabel = tr('세션 닫기');
   const activate = (): void => activateAiTab(view);
   tab.addEventListener('click', activate);
   if (api.ai) tab.addEventListener('contextmenu', event => {
     event.preventDefault();
     const menu = element<HTMLButtonElement>('ai-tab-menu');
     const pinned = aiPinnedTab?.id === view.id;
-    menu.textContent = pinned ? 'AI 작업 탭 고정 해제' : 'AI 작업 탭으로 지정';
+    menu.textContent = pinned ? tr('AI 작업 탭 고정 해제') : tr('AI 작업 탭으로 지정');
     menu.disabled = assignments.size > 0;
-    if (menu.disabled) menu.textContent = 'AI 패널에서 개별 탭 지정을 해제하세요';
+    if (menu.disabled) menu.textContent = tr('AI 패널에서 개별 탭 지정을 해제하세요');
     menu.onclick = () => {
       menu.hidePopover();
       if (views.get(view.id) !== view) return;
@@ -785,7 +788,7 @@ function renderTab(view: View, home: boolean): HTMLElement {
     const badge = document.createElement('small');
     badge.className = 'tab-agent';
     badge.textContent = agent.replace(/^(.{6}).* (#\d+)$/, '$1… $2');
-    badge.title = (assignments.owner(view.id) ? '지정 AI · ' : '최근 AI · ') + agent;
+    badge.title = (assignments.owner(view.id) ? tr('지정 AI · ') : tr('최근 AI · ')) + agent;
     const task = assignments.get(assignments.owner(view.id))?.task;
     if (task) {
       badge.textContent = task.progress + '% · ' + agent;
@@ -794,14 +797,14 @@ function renderTab(view: View, home: boolean): HTMLElement {
     tab.append(badge);
   }
   if (shareAllOutput || view.shareOutput) {
-    const indicator = document.createElement('span'); indicator.className = 'ai-live-dot'; indicator.title = 'AI 출력 공유 중'; indicator.setAttribute('aria-label', 'AI 출력 공유 중');
+    const indicator = document.createElement('span'); indicator.className = 'ai-live-dot'; indicator.title = tr('AI 출력 공유 중'); indicator.setAttribute('aria-label', tr('AI 출력 공유 중'));
     tab.append(indicator);
   }
   tab.append(close);
   return tab;
 }
 async function send(view: View, bytes: Uint8Array): Promise<void> {
-  if (view.state !== 'connected') throw new Error('먼저 세션을 연결하세요.');
+  if (view.state !== 'connected') throw new Error(tr('먼저 세션을 연결하세요.'));
   // 큰 붙여넣기도 IPC 메시지 한도를 넘지 않도록 순서대로 보낸다.
   for (let offset = 0; offset < bytes.length; offset += 32768) await api.write(view.id, bytes.slice(offset, offset + 32768));
 }
@@ -815,11 +818,11 @@ async function copyTerminal(view: View): Promise<void> {
   if (text) await api.clipboardWrite(text);
 }
 async function pasteTerminal(view: View, pasted?: string): Promise<boolean> {
-  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('먼저 세션을 연결하세요.');
+  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error(tr('먼저 세션을 연결하세요.'));
   const text = pasted ?? await api.clipboardRead();
   if (!text) return false;
-  if (/[\r\n]/.test(text) && !confirm('여러 줄을 터미널에 붙여넣을까요? 줄 끝 문자는 명령을 실행할 수 있습니다.')) return false;
-  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error('터미널 연결이 변경되었습니다.');
+  if (/[\r\n]/.test(text) && !confirm(tr('여러 줄을 터미널에 붙여넣을까요? 줄 끝 문자는 명령을 실행할 수 있습니다.'))) return false;
+  if (views.get(view.id) !== view || view.state !== 'connected') throw new Error(tr('터미널 연결이 변경되었습니다.'));
   view.term.focus();
   keepTemporary(view.id);
   view.term.paste(text);
@@ -939,7 +942,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
   if (profile.kind === 'serial') {
     const signals = document.createElement('div'); signals.className = 'signals'; signals.hidden = true; const boxes: HTMLInputElement[] = [];
     const signalToggle = button('신호', () => { signals.hidden = !signals.hidden; signalToggle.setAttribute('aria-pressed', String(!signals.hidden)); });
-    signalToggle.title = 'DTR/RTS/BREAK 제어 표시'; signalToggle.setAttribute('aria-pressed', 'false'); toolbar.insertBefore(signalToggle, reconnectButton);
+    signalToggle.dataset.action = 'signals'; signalToggle.title = 'DTR/RTS/BREAK 제어 표시'; signalToggle.setAttribute('aria-pressed', 'false'); toolbar.insertBefore(signalToggle, reconnectButton);
     for (const name of ['DTR', 'RTS', 'BREAK']) { const label = document.createElement('label'); const box = document.createElement('input'); box.type = 'checkbox'; boxes.push(box); label.append(box, document.createTextNode(name)); signals.append(label); }
     signals.append(button('신호 적용', () => api.serialSignals(id, boxes[0].checked, boxes[1].checked, boxes[2].checked)), document.createTextNode('연결 시 신호 상태는 드라이버 기본값입니다.')); pane.append(signals);
   }
@@ -966,7 +969,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
     sending = true; sendButton.disabled = true;
     void run(async () => { await send(view, bytes); recordHistory(view, text); command.value = ''; }).finally(() => { sending = false; sendButton.disabled = false; });
   });
-  pane.append(filter.panel, sendbar, message); element('workspace').append(pane); views.set(id, view);
+  pane.append(filter.panel, sendbar, message); bindMarkup(pane); element('workspace').append(pane); views.set(id, view);
   if (owner) {
     temporaryTabs.add(id, owner.id);
     assignments.claim(owner.id, id, owner.label);
@@ -993,7 +996,7 @@ async function connect(profile: Profile, credentials: Credentials, showIpv4?: bo
 }
 function keepTemporary(id: string) {
   if (temporaryTabs.keep(id)) {
-    notify('직접 사용한 임시 탭을 유지합니다. 자동 종료하지 않습니다.');
+    notify(tr('직접 사용한 임시 탭을 유지합니다. 자동 종료하지 않습니다.'));
     snapshot();
   }
 }
@@ -1006,7 +1009,7 @@ async function closeView(id: string): Promise<void> {
   stopCapture(id);
   studio?.forget(id);
   await api.ai?.forgetTab(id);
-  runningAiCommands.get(id)?.stop?.(new Error('PowerShell 탭을 닫았습니다.'));
+  runningAiCommands.get(id)?.stop?.(new Error(tr('PowerShell 탭을 닫았습니다.')));
   const owner = assignments.owner(id);
   if (owner && assignments.get(owner)?.automatic) assignments.release(owner, id);
   view.observer.disconnect(); if (view.hexFrame !== undefined) cancelAnimationFrame(view.hexFrame); if (view.highlightTimer !== undefined) clearTimeout(view.highlightTimer); disposeAllHighlights(view); view.term.dispose(); view.pane.remove();
@@ -1033,7 +1036,7 @@ function renderWorkspace(): void {
   }
   element<HTMLButtonElement>('pop-terminal').disabled = home || !activeId;
   element('pop-terminal').textContent = activeId && popup(activeId) ? '↙' : '↗';
-  element('pop-terminal').title = activeId && popup(activeId) ? '터미널을 원래 창으로 복귀' : '현재 터미널을 새 창으로 분리';
+  element('pop-terminal').title = activeId && popup(activeId) ? tr('터미널을 원래 창으로 복귀') : tr('현재 터미널을 새 창으로 분리');
   element('workspace').dataset.paneCount = String(paneIds.length);
   document.body.classList.toggle('split', paneIds.length > 1);
   const tabs = element('tabs'); tabs.replaceChildren();
@@ -1044,33 +1047,33 @@ function renderWorkspace(): void {
     view.pane.classList.toggle('active-pane', view.id === activeId);
     const grip = view.pane.querySelector<HTMLElement>('.details')!;
     grip.draggable = paneIds.length > 1 && position >= 0;
-    grip.title = grip.draggable ? `${grip.textContent} · 드래그로 분할 창 위치 변경` : grip.textContent ?? '';
+    grip.title = grip.draggable ? `${grip.textContent} ${tr('· 드래그로 분할 창 위치 변경')}` : grip.textContent ?? '';
     scheduleHex(view);
     if (!view.pane.hidden) scheduleHighlights(view);
     tabs.append(renderTab(view, home));
   }
   renderLiveOutput();
   snapshot();
-  element('session-count').textContent = `활성 연결 ${[...views.values()].filter(view => view.state === 'connected').length}`;
+  element('session-count').textContent = `${tr('활성 연결')} ${[...views.values()].filter(view => view.state === 'connected').length}`;
   requestAnimationFrame(() => { for (const view of views.values()) fit(view); });
 }
 function renderLiveOutput(): void {
   const current = !homeSelected && activeId ? views.get(activeId) : undefined;
   const toggle = element<HTMLButtonElement>('ai-watch');
   const sharing = Boolean(current && (shareAllOutput || current.shareOutput));
-  toggle.textContent = current && shareAllOutput ? '자동 공유 중' : sharing ? '새 출력 공유 중지' : '이 탭의 새 출력 공유';
+  toggle.textContent = current && shareAllOutput ? tr('자동 공유 중') : sharing ? tr('새 출력 공유 중지') : tr('이 탭의 새 출력 공유');
   toggle.setAttribute('aria-pressed', String(sharing));
   toggle.disabled = shareAllOutput || liveOutputBusy || !current || (!sharing && current.state !== 'connected');
   element('ai-watch-target').textContent = current?.label ?? '';
   const pinStatus = element('ai-pinned-tab');
   const pinned = aiPinnedTab && views.get(aiPinnedTab.id);
   pinStatus.hidden = !aiPinnedTab;
-  pinStatus.textContent = pinned ? 'AI 작업 탭 · ' + pinned.label + ' · ' + pinned.id.slice(0, 8) : 'AI 전송 중지 · 닫힌 작업 탭을 다시 지정하세요.';
+  pinStatus.textContent = pinned ? tr('AI 작업 탭 · ') + pinned.label + ' · ' + pinned.id.slice(0, 8) : tr('AI 전송 중지 · 닫힌 작업 탭을 다시 지정하세요.');
 }
 function renderWorkspaces(): void {
   const list = element<HTMLSelectElement>('workspaces-list');
   const current = list.value;
-  list.replaceChildren(new Option(workspaces.length ? '작업 공간 선택' : '저장된 작업 공간 없음', ''));
+  list.replaceChildren(new Option(workspaces.length ? tr('작업 공간 선택') : tr('저장된 작업 공간 없음'), ''));
   for (const workspace of workspaces) list.add(new Option(workspace.name, workspace.id));
   if (workspaces.some(workspace => workspace.id === current)) list.value = current;
   for (const id of ['workspace-open-saved', 'workspace-delete']) element<HTMLButtonElement>(id).disabled = !list.value;
@@ -1109,13 +1112,13 @@ function currentWorkspace(name: string, id: string = crypto.randomUUID(), tabs =
 async function saveWorkspace(): Promise<void> {
   const name = value('workspace-name').trim();
   const previous = workspaces.find(workspace => workspace.name === name);
-  if (previous && !confirm(`“${name}” 작업 공간을 현재 배치로 덮어쓸까요?`)) return;
+  if (previous && !confirm(formatUi('“{0}” 작업 공간을 현재 배치로 덮어쓸까요?', name))) return;
   const workspace = currentWorkspace(name, previous?.id);
   const ids = [...views.keys()];
   workspaces = await api.saveWorkspace(workspace);
   workspaceTabs.set(workspace.id, ids);
   renderWorkspaces(); set('workspaces-list', workspace.id); renderWorkspaces();
-  toast(`“${workspace.name}” 작업 공간을 저장했습니다.`);
+  toast(formatUi('“{0}” 작업 공간을 저장했습니다.', workspace.name));
 }
 function restoreSsh(profile: Profile): Promise<string | undefined> {
   showDialog('ssh', profile);
@@ -1163,7 +1166,7 @@ async function restoreWorkspace(workspace: Workspace, active = () => true): Prom
         disposeAllHighlights(view); refreshHighlights(view, true);
         if (saved.pending && !runningAiCommands.has(view.id)) {
           view.interrupted = saved.jobId ?? 'unknown';
-          notify(view.label + ' · 이전 작업 종료 미확인 · 자동 재실행 안 함');
+          notify(view.label + tr(' · 이전 작업 종료 미확인 · 자동 재실행 안 함'));
         }
         if (!aiPinnedTab && saved.client && saved.label && !assignments.owner(view.id) && !assignments.get(saved.client)) {
           assignments.set(saved.client, view.id, saved.label);
@@ -1181,7 +1184,7 @@ async function restoreWorkspace(workspace: Workspace, active = () => true): Prom
       homeSelected = false;
       reorderViews([...ids, ...[...views.keys()].filter(id => !ids.includes(id))]);
     }
-    toast(`“${workspace.name}” 탭 ${ids.length}/${workspace.tabs.length}개 복원`);
+    toast(formatUi('“{0}” 탭 {1}/{2}개 복원', workspace.name, ids.length, workspace.tabs.length));
   } finally { workspaceBusy = false; snapshot(); }
 }
 async function toggleLiveOutput(): Promise<void> {
@@ -1216,7 +1219,7 @@ async function showFiles(view = activeId ? views.get(activeId) : undefined): Pro
   if (!view || view.profile.kind !== 'ssh' || view.state !== 'connected') throw new Error('먼저 SSH 세션을 연결하세요.');
   filesId = view.id; sidebarMode('files'); element('files-session').textContent = `${view.profile.username}@${view.profile.host}`; await loadFiles('.');
 }
-function local(showIpv4 = false): Promise<string> { return connect({ id: crypto.randomUUID(), name: showIpv4 ? '로컬 IPv4' : '로컬 PowerShell', kind: 'local' }, {}, showIpv4); }
+function local(showIpv4 = false): Promise<string> { return connect({ id: crypto.randomUUID(), name: tr(showIpv4 ? '로컬 IPv4' : '로컬 PowerShell'), kind: 'local' }, {}, showIpv4); }
 function selectPane(id: string): void {
   const slot = splitPaneIds.findIndex(paneId => paneId === activeId);
   if (slot >= 0 && !splitPaneIds.includes(id)) splitPaneIds[slot] = id;
@@ -1266,7 +1269,7 @@ function terminalKey(view: View, key: string): Uint8Array {
 }
 async function runCommands(view: View, request: AiRequest, background?: Job): Promise<AiResult> {
   const commands = request.value.split('\n');
-  const job: AiJob = { background: !!background, client: request.clientId, index: 0, count: commands.length, started: false, cancelling: false };
+  const job: AiJob = { background: !!background && request.resultWaitMs == null, client: request.clientId, index: 0, count: commands.length, started: false, cancelling: false };
   const pin = aiPin(request);
   const results = [];
   runningAiCommands.set(view.id, job);
@@ -1291,7 +1294,7 @@ async function runCommands(view: View, request: AiRequest, background?: Job): Pr
         throw error;
       });
       current.end(job.cancelling ? 'cancelled' : result.exitCode ? 'failed' : 'completed', result.exitCode);
-      notify(view.label + ' · ' + (job.cancelling ? '중단 요청 후 종료' : result.message));
+      notify(view.label + ' · ' + (job.cancelling ? tr('중단 요청 후 종료') : tr(result.message)));
       records.record(request, view.id, value, result, job.cancelling);
       if (result.exitCode) studio?.streams.get(view.id)?.alert('PowerShell 비정상 종료', '종료 코드 ' + result.exitCode);
       if (request.action === 'run_command') return { ...result, message: (job.cancelling ? '중단 요청 후 실행 종료' : result.message) + ' · jobId ' + current.jobId };
@@ -1347,6 +1350,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       const job = runningAiCommands.get(view.id);
       const pin = assignments.get(assignments.owner(view.id));
       return { message: '터미널 상태', output: JSON.stringify({ tabId: view.id, state: view.state, aiClient: aiLabel(view),
+        jobId: job && job.client === request.clientId ? job.current?.jobId : undefined,
         assigned: !!pin, claimed: !!pin?.automatic, task: pin?.task, interruptedJobId: view.interrupted, running: !!job, commandIndex: job?.index,
         commandCount: job?.count, cancelling: job?.cancelling, canCancel: !!job?.started && !job.cancelling && job.client === request.clientId }) };
     }
@@ -1453,7 +1457,29 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
         throw new Error('이 탭에서 PowerShell 명령을 실행 중입니다.');
       }
       if (action !== 'send_key' && view.profile.kind !== 'serial') guardCommands(request, view, value.split(/[\r\n]+/));
-      if (action === 'run_command' || action === 'execute_batch') { mark(view); return runCommands(view, request); }
+      if (action === 'run_command' || action === 'execute_batch') {
+        mark(view);
+        if (action !== 'run_command' || request.resultWaitMs == null) return runCommands(view, request);
+        if (request.expires - Date.now() < 1500) throw new Error('승인 기한이 지나 명령을 전송하지 않았습니다.');
+        const item = new Job(request.clientId ?? '', view.id, value);
+        jobs.add(item);
+        const execution = runCommands(view, request, item).catch(error => {
+          if (item.state === 'running') item.end('unknown');
+          throw error;
+        });
+        // Reply before the MCP deadline, keeping the same job, listener and tab lock.
+        const wait = Math.min(request.resultWaitMs, request.expires - Date.now() - 1500);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const pending = new Promise<AiResult>(resolve => {
+            timer = setTimeout(() => resolve({
+              message: '실행 요청 처리 중 · 재전송하지 말고 wait_for_job으로 확인하세요. jobId ' + item.jobId,
+              output: JSON.stringify(item.status())
+            }), Math.max(0, wait));
+          });
+          return await Promise.race([execution, pending]);
+        } finally { clearTimeout(timer); }
+      }
       const bytes = action === 'send_key' ? terminalKey(view, value) : encodeSend(value, action === 'send_hex' ? 'hex' : 'text', request.eol);
       if (!bytes.length) throw new Error('전송할 바이트가 없습니다.');
       await api.write(view.id, bytes);
@@ -1486,7 +1512,7 @@ async function executeAiAction(request: AiRequest, terminal?: View, savedProfile
       const view = terminal!;
       if (view.profile.kind !== 'serial') throw new Error('시리얼 탭을 지정하세요.');
       activateAiTab(view);
-      view.pane.querySelector<HTMLButtonElement>('button[title="DTR/RTS/BREAK 제어 표시"][aria-pressed="false"]')?.click(); break;
+      view.pane.querySelector<HTMLButtonElement>('button[data-action="signals"][aria-pressed="false"]')?.click(); break;
     }
     case 'choose_log':
       if (!await api.logStart(terminal!.id)) throw new Error('로그 저장을 취소했습니다.');
@@ -1633,7 +1659,7 @@ function snapshot() {
     }
     localStorage.setItem(resumeKey, next);
     lastSnapshot = next;
-  } catch { notify('작업 복구 정보를 저장하지 못했습니다.'); }
+  } catch { notify(tr('작업 복구 정보를 저장하지 못했습니다.')); }
 }
 input('auto-resume').onchange = () => {
   localStorage.setItem('resume.enabled', String(input('auto-resume').checked));
@@ -1671,7 +1697,7 @@ function dashboard(state: import('./monitor').Clients) {
   panel.replaceChildren();
   if (!state.enabled) return;
   const status = document.createElement('small');
-  status.textContent = (state.recovering ? 'MCP 복구 중' : 'MCP 연결 허용') + ' · AI ' + state.clients.length + ' · 요청 ' + state.pending;
+  status.textContent = (state.recovering ? tr('MCP 복구 중') : tr('MCP 연결 허용')) + ' · AI ' + state.clients.length + tr(' · 요청 ') + state.pending;
   panel.append(status);
   for (const client of state.clients) {
     const pin = assignments.get(client.id);
@@ -1682,23 +1708,23 @@ function dashboard(state: import('./monitor').Clients) {
       const row = document.createElement('article');
       const job = id && runningAiCommands.get(id)?.client === client.id ? runningAiCommands.get(id) : undefined;
       const target = job?.current;
-      const info = job?.current ? '실행 중 · ' + Math.floor((Date.now() - job.current.since) / 1000) + '초' :
-        pin?.task ? pin.task.name + ' · ' + pin.task.progress + '%' : '대기';
-      const title = client.label + ' · ' + (client.ms ?? '–') + 'ms\n' + (view ? view.label : '미지정') + ' · ' + info;
+      const info = job?.current ? tr('실행 중 · ') + Math.floor((Date.now() - job.current.since) / 1000) + tr('초') :
+        pin?.task ? pin.task.name + ' · ' + pin.task.progress + '%' : tr('대기');
+      const title = client.label + ' · ' + (client.ms ?? '–') + 'ms\n' + (view ? view.label : tr('미지정')) + ' · ' + info;
       const focus = button(title, () => { if (view) activateAiTab(view); });
       focus.disabled = !view;
       row.append(focus);
       if (view) {
         const resources = processRows.filter(p => p.tab === view.id);
         const memory = resources.reduce((sum, p) => sum + (p.ram ?? 0), 0);
-        focus.append(document.createTextNode(' · ' + resources.length + '개 프로세스 · ' + Math.round(memory / 1048576) + ' MiB'));
-        if (temporaryTabs.has(view.id)) row.append(button('유지', () => keepTemporary(view.id), '임시 탭 자동 종료 해제'));
+        focus.append(document.createTextNode(' · ' + resources.length + tr('개 프로세스 · ') + Math.round(memory / 1048576) + ' MiB'));
+        if (temporaryTabs.has(view.id)) row.append(button(tr('유지'), () => keepTemporary(view.id), tr('임시 탭 자동 종료 해제')));
       }
       if (!pin && !aiPinnedTab && !current.length && client.id !== 'legacy') {
-        row.append(button('임시 탭', async () => {
+        row.append(button(tr('임시 탭'), async () => {
           if (assignments.get(client.id) || aiPinnedTab || element('ai-sharing').hidden) return;
-          if (!confirm('이 AI 전용 PowerShell을 엽니다. AI가 탭을 반환하면 즉시, 연결이 끊어지면 유휴 상태로 90초 후 탭과 하위 프로세스를 종료합니다. 직접 입력하거나 유지를 선택하면 자동 종료하지 않습니다.')) return;
-          await connect({ kind: 'local', id: crypto.randomUUID(), name: ('임시 · ' + client.label).slice(0,100) }, {}, false, client);
+          if (!confirm(tr('이 AI 전용 PowerShell을 엽니다. AI가 탭을 반환하면 즉시, 연결이 끊어지면 유휴 상태로 90초 후 탭과 하위 프로세스를 종료합니다. 직접 입력하거나 유지를 선택하면 자동 종료하지 않습니다.'))) return;
+          await connect({ kind: 'local', id: crypto.randomUUID(), name: (tr('임시 · ') + client.label).slice(0,100) }, {}, false, client);
         }));
       }
       if (pin?.task) {
@@ -1708,7 +1734,7 @@ function dashboard(state: import('./monitor').Clients) {
         focus.append(progress);
       }
       if (job?.started && view) {
-        const stop = button('중단', async () => {
+        const stop = button(tr('중단'), async () => {
           if (!target || runningAiCommands.get(view.id)?.current !== target || job.cancelling) return;
           job.cancelling = true;
           try { await api.write(view.id, terminalKey(view, 'ctrl+c')); }
@@ -1740,10 +1766,10 @@ element('workspace').addEventListener('pointerdown',e=>{
   if(localStorage.getItem('dx.hide')==='true' && (e.target as Element).closest('.terminal-wrap'))sidebarExpanded(false);
 });
 window.addEventListener('backend-reset',e=>{
-  if((e as CustomEvent).detail){toast('연결 서비스 복구 완료 · 탭에서 다시 연결하세요.');return;}
+  if((e as CustomEvent).detail){toast(tr('연결 서비스 복구 완료 · 탭에서 다시 연결하세요.'));return;}
   resumeShell.clear();
   for(const v of views.values()){
-    v.log=false;v.logButton.textContent='○ 로그';v.logButton.classList.remove('recording');
+    v.log=false;v.logButton.textContent=tr('○ 로그');v.logButton.classList.remove('recording');
     onEvent({id:v.id,type:'state',state:'disconnected',message:'연결 서비스 중단 · 출력 보존됨'});
   }
 });
@@ -1766,7 +1792,7 @@ if (api.ai) mountMonitor(api.ai, assignments, () => new Map([...views.values()].
 if (api.ai) mountAiPanel(api.ai, () => {
   const candidates = [...views.values()].filter(view => !view.pane.hidden && view.term.hasSelection());
   const view = candidates.find(view => view.id === activeId) ?? candidates[0];
-  if (!view) throw new Error('터미널에서 공유할 텍스트를 먼저 선택하세요.');
+  if (!view) throw new Error(tr('터미널에서 공유할 텍스트를 먼저 선택하세요.'));
   return { title: view.label, text: view.term.getSelection() };
 }, request => {
   const sendRequest = isAiSend(request.action);
@@ -1828,7 +1854,7 @@ if (api.ai) mountAiPanel(api.ai, () => {
 let filesRequest = 0;
 let listedPath: string | undefined;
 async function uploadFile(id: string): Promise<string | null> {
-  if (id !== filesId || !listedPath || listedPath !== value('remote-path')) throw new Error('업로드할 디렉터리를 먼저 열어 주세요.');
+  if (id !== filesId || !listedPath || listedPath !== value('remote-path')) throw new Error(tr('업로드할 디렉터리를 먼저 열어 주세요.'));
   return api.upload(id, listedPath);
 }
 async function loadFiles(directory: string): Promise<void> {
@@ -1849,10 +1875,10 @@ async function loadFiles(directory: string): Promise<void> {
     const symbol = document.createElement('span'); symbol.textContent = file.directory ? '▱' : '▫'; const name = document.createElement('span'); name.className = 'file-name'; name.textContent = file.name; name.title = file.name;
     const size = document.createElement('span'); size.className = 'file-size'; size.textContent = file.directory ? '' : file.size.toLocaleString(); row.append(symbol, name, size);
     if (file.directory) { row.tabIndex = 0; row.addEventListener('dblclick', () => { void run(() => loadFiles(remote)); }); row.addEventListener('keydown', event => { if (event.key === 'Enter') void run(() => loadFiles(remote)); }); }
-    else row.append(button('↓', () => api.download(id, remote), '다운로드'));
+    else row.append(button('↓', () => api.download(id, remote), tr('다운로드')));
     list.append(row);
   }
-  if (!result.entries.length) list.textContent = '빈 디렉터리입니다.';
+  if (!result.entries.length) list.textContent = tr('빈 디렉터리입니다.');
 }
 function scheduleHex(view: View): void {
   if (!view.hexMode || view.pane.hidden || view.hexFrame !== undefined) return;
@@ -1864,6 +1890,22 @@ function scheduleHex(view: View): void {
     view.hex.scrollTop = view.hex.scrollHeight;
   });
 }
+let lastStatus: { label: string; message: string } | undefined;
+function renderStatus() {
+  if (lastStatus) element('status').textContent = lastStatus.label + ' · ' + tr(lastStatus.message);
+}
+window.addEventListener('languagechange-ui', () => {
+  for (const view of views.values()) {
+    refreshMarkup(view.pane);
+    view.connectButton.textContent = tr(connectionOpen(view) ? '연결 종료' : '다시 연결');
+    view.logButton.textContent = tr(view.log ? '● 로그 종료' : '○ 로그');
+  }
+  showTools(!document.body.classList.contains('minimal'));
+  renderStatus();
+  renderProfiles();
+  renderWorkspace();
+  void run(refreshPorts);
+});
 function onEvent(event: AppEvent): void {
   const view = views.get(event.id);
   if (!view) { if (event.type === 'data') api.ack(event.id, event.bytes.length); return; }
@@ -1892,20 +1934,21 @@ function onEvent(event: AppEvent): void {
         if(views.get(id)?.state==='connected')await api.write(id,new TextEncoder().encode('tmux new-session -A -s dalbear\r'));
       }),2000);
     }
-    view.state = event.state; view.message.textContent = event.message; view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? '연결 종료' : '다시 연결'; view.logButton.disabled = !view.log && event.state !== 'connected';
+    view.state = event.state; view.message.textContent = tr(event.message); view.message.hidden = event.state === 'connected'; view.message.classList.toggle('error', event.state === 'error'); view.connectButton.textContent = connectionOpen(view) ? tr('연결 종료') : tr('다시 연결'); view.logButton.disabled = !view.log && event.state !== 'connected';
     if (view.profile.kind === 'serial' && event.port) {
       const detail = view.pane.querySelector<HTMLElement>('.details')!;
       detail.textContent = description({ ...view.profile, path: event.port }); detail.title = detail.textContent;
     }
-    element('status').textContent = `${view.label} · ${event.message}`; renderWorkspace();
+    lastStatus = { label: view.label, message: event.message };
+    renderStatus(); renderWorkspace();
   } else if (event.type === 'log') {
-    view.log = event.active; view.logButton.textContent = event.active ? '● 로그 종료' : '○ 로그'; view.logButton.classList.toggle('recording', event.active); view.logButton.title = event.message; view.message.textContent = event.message; view.message.hidden = event.active || event.message === '로그 저장 종료';
+    view.log = event.active; view.logButton.textContent = tr(event.active ? '● 로그 종료' : '○ 로그'); view.logButton.classList.toggle('recording', event.active); view.logButton.title = tr(event.message); view.message.textContent = tr(event.message); view.message.hidden = event.active || event.message === '로그 저장 종료';
     if (!event.active && event.message.includes('실패')) toast(event.message);
   } else {
     let row = document.getElementById(`transfer-${event.transferId}`);
     if (!row) { row = document.createElement('div'); row.id = `transfer-${event.transferId}`; row.className = 'transfer'; element('transfers').prepend(row); }
-    row.replaceChildren(); const text = document.createElement('span'); text.textContent = `${event.message} · ${event.bytes.toLocaleString()} / ${event.total.toLocaleString()} bytes`; row.append(text);
-    if (event.state === 'running') { row.append(button('취소', () => api.cancelTransfer(event.transferId))); const progress = document.createElement('progress'); progress.max = event.total || 1; progress.value = event.bytes; row.append(progress); }
+    row.replaceChildren(); const text = document.createElement('span'); text.textContent = `${tr(event.message)} · ${event.bytes.toLocaleString()} / ${event.total.toLocaleString()} bytes`; row.append(text);
+    if (event.state === 'running') { row.append(button(tr('취소'), () => api.cancelTransfer(event.transferId))); const progress = document.createElement('progress'); progress.max = event.total || 1; progress.value = event.bytes; row.append(progress); }
     else { if (event.state === 'completed' && filesId === event.id && listedPath && listedPath === value('remote-path')) void run(() => loadFiles(value('remote-path'))); if (event.state === 'error') toast(event.message); }
     while (element('transfers').childElementCount > 30) element('transfers').lastElementChild?.remove();
   }
@@ -1918,7 +1961,7 @@ element('clipboard-copy').addEventListener('click', () => { void run(async () =>
   const text = value('clipboard-text');
   if (!text) return;
   await api.clipboardWrite(text);
-  toast('Windows 클립보드에 복사했습니다.');
+  toast(tr('Windows 클립보드에 복사했습니다.'));
 }); });
 element('clipboard-form').addEventListener('submit', event => {
   event.preventDefault();
@@ -1944,7 +1987,7 @@ input('home-logo-file').addEventListener('change', () => {
   const request = ++homeLogoRequest; homeBusy(true); element('home-appearance-error').textContent = '';
   void (async () => {
     try { const logo = await readHomeLogo(file); if (request === homeLogoRequest) { homeDraft.logoDataUrl = logo; renderHomePreview(); } }
-    catch (error) { if (request === homeLogoRequest) element('home-appearance-error').textContent = (error as Error).message; }
+    catch (error) { if (request === homeLogoRequest) element('home-appearance-error').textContent = tr((error as Error).message); }
     finally { if (request === homeLogoRequest) { input('home-logo-file').value = ''; homeBusy(false); } }
   })();
 });
@@ -1952,7 +1995,7 @@ element('home-appearance-form').addEventListener('submit', event => {
   event.preventDefault(); if (homeSaving) return; homeSaving = true; homeBusy(true); element('home-appearance-error').textContent = '';
   void (async () => {
     try { applyHomeAppearance(await api.setHomeAppearance(homeDraft)); element<HTMLDialogElement>('home-appearance-dialog').close(); }
-    catch (error) { element('home-appearance-error').textContent = (error as Error).message; }
+    catch (error) { element('home-appearance-error').textContent = tr((error as Error).message); }
     finally { homeSaving = false; homeBusy(false); }
   })();
 });
@@ -1989,7 +2032,7 @@ function showTools(visible: boolean): void {
   document.body.classList.toggle('minimal', !visible);
   syncNativeMenu();
   element('tools-toggle').setAttribute('aria-expanded', String(visible));
-  element('tools-toggle').title = visible ? '도구 접기' : '메뉴와 터미널 도구 표시';
+  element('tools-toggle').title = visible ? tr('도구 접기') : tr('메뉴와 터미널 도구 표시');
 }
 showTools(localStorage.getItem('terminal-tools') === 'open');
 element('tools-toggle').addEventListener('click', () => {
@@ -2024,7 +2067,7 @@ element('workspace-open-saved').addEventListener('click', () => {
 });
 element('workspace-delete').addEventListener('click', () => { void run(async () => {
   const workspace = workspaces.find(item => item.id === value('workspaces-list'));
-  if (workspace && confirm(`“${workspace.name}” 작업 공간을 삭제할까요?`)) {
+  if (workspace && confirm(formatUi('“{0}” 작업 공간을 삭제할까요?', workspace.name))) {
     workspaces = await api.deleteWorkspace(workspace.id); workspaceTabs.delete(workspace.id); renderWorkspaces();
   }
 }); });
@@ -2124,12 +2167,12 @@ void run(async () => {
   if (saved && input('auto-resume').checked && !views.size) {
     try {
       const resume = await decodeResume(saved, api).catch(async error => {
-        if (!backup || saved === backup || !confirm('마지막 복구 정보를 읽지 못했습니다. 직전 작업 배치를 복원할까요?')) throw error;
+        if (!backup || saved === backup || !confirm(tr('마지막 복구 정보를 읽지 못했습니다. 직전 작업 배치를 복원할까요?'))) throw error;
         return decodeResume(backup, api);
       });
       if (!views.size && input('auto-resume').checked) await restoreWorkspace(resume);
     }
-    catch { toast('저장된 작업 공간을 복원하지 못했습니다. 설정과 사용자 계정을 확인하세요.'); return; }
+    catch { toast(tr('저장된 작업 공간을 복원하지 못했습니다. 설정과 사용자 계정을 확인하세요.')); return; }
   }
   readyForSnapshot = true;
   snapshot();
