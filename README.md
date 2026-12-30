@@ -11,8 +11,8 @@
 *Captured in the Windows app with two local SSH test sessions. The device readings and build output are sample data.*<br>
 *Windows 앱에서 로컬 SSH 테스트 세션 두 개를 연결해 캡처했습니다. 장비 측정값과 빌드 출력은 설명용 예시입니다.*
 
-> The four-language interface and MCP queue changes shown here are on `main`. They are not included in the original v0.9.7 packages.<br>
-> 이 문서의 4개 언어 UI와 MCP 대기열 개선은 `main` 소스에 반영된 내용입니다. 기존 v0.9.7 배포 파일에는 포함되지 않습니다.
+> [v0.9.8](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.8) adds four interface languages and keeps job status and cancellation accessible while approvals are pending.<br>
+> [v0.9.8](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.8)부터 4개 언어를 지원하며, 승인 요청이 밀려도 작업 상태 조회와 중단을 요청할 수 있습니다.
 
 <a id="english"></a>
 
@@ -29,7 +29,7 @@ Use the [latest Windows release](https://github.com/murse2000/dalbearXterm/relea
 | `DalbearXterm-win-Setup.exe` | Run the installer. It checks the required runtimes. |
 | `DalbearXterm-win-Portable.zip` | Extract the entire archive and open `current\dalbearXterm.exe`. Keep its supporting files together. |
 
-The v0.9.7 Windows binaries are unsigned. Check the release's `SHA256SUMS` before running a download. **Help → Check for updates** checks for newer versions. Download and installation each require consent. Installation closes connections and restarts the app, so finish any running commands first.
+The v0.9.8 Windows binaries are unsigned. Check the release's `SHA256SUMS` before running a download. **Help → Check for updates** checks for newer versions. Download and installation each require consent. Installation closes connections and restarts the app, so finish any running commands first.
 
 ### Languages
 
