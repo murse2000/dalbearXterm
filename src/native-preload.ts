@@ -76,7 +76,7 @@ for (const action of ['window-min','window-max','window-close']) {
 }
 
 // WinForms owns the top-level window. WebView2 drag regions alone do not move it.
-for (const bar of document.querySelectorAll<HTMLElement>('.workspace-bar, #main-tools')) {
+for (const bar of document.querySelectorAll<HTMLElement>('.workspace-bar, #main-tools, .zen-drag')) {
   bar.addEventListener('mousedown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
     if (event.target.closest('button, .tab, input, select, label, .window-actions, [contenteditable]')) return;

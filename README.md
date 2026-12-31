@@ -11,8 +11,8 @@
 *Captured in the Windows app with two local SSH test sessions. The device readings and build output are sample data.*<br>
 *Windows 앱에서 로컬 SSH 테스트 세션 두 개를 연결해 캡처했습니다. 장비 측정값과 빌드 출력은 설명용 예시입니다.*
 
-> [v0.9.8](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.8) adds four interface languages and keeps job status and cancellation accessible while approvals are pending.<br>
-> [v0.9.8](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.8)부터 4개 언어를 지원하며, 승인 요청이 밀려도 작업 상태 조회와 중단을 요청할 수 있습니다.
+> [v0.9.9](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.9) restores window dragging in focus mode. Use the thin strip across the top of the window.<br>
+> [v0.9.9](https://github.com/murse2000/dalbearXterm/releases/tag/v0.9.9)에서는 집중 모드에서도 창 맨 위의 얇은 영역을 드래그해 창을 옮길 수 있습니다.
 
 <a id="english"></a>
 
@@ -29,7 +29,7 @@ Use the [latest Windows release](https://github.com/murse2000/dalbearXterm/relea
 | `DalbearXterm-win-Setup.exe` | Run the installer. It checks the required runtimes. |
 | `DalbearXterm-win-Portable.zip` | Extract the entire archive and open `current\dalbearXterm.exe`. Keep its supporting files together. |
 
-The v0.9.8 Windows binaries are unsigned. Check the release's `SHA256SUMS` before running a download. **Help → Check for updates** checks for newer versions. Download and installation each require consent. Installation closes connections and restarts the app, so finish any running commands first.
+The v0.9.9 Windows binaries are unsigned. Check the release's `SHA256SUMS` before running a download. **Help → Check for updates** checks for newer versions. Download and installation each require consent. Installation closes connections and restarts the app, so finish any running commands first.
 
 ### Languages
 
@@ -62,7 +62,7 @@ For a firmware test, open a build shell and a device console. Choose **Tools →
 | **Ctrl+,** | Adjust font, line height, padding, scrollback, cursor and highlights |
 | **Ctrl+Shift+K** | Open the Workbench for handoff notes, cross-tab search, processes, SSH and tab settings |
 | **F2** / **Alt+← or →** | Rename a tab / move it along the tab strip |
-| **F11** / **Esc** | Enter / leave focus mode |
+| **F11** / **Esc** | Enter / leave focus mode. Drag anywhere along the thin strip at the top to move the window. |
 | **↗** / **↙** | Detach a terminal to a separate window / bring the same session back |
 
 Split up to four sessions. Drag a divider to resize, double-click to equalize, or swap panes by dragging their headers. **Sessions → Workspaces** saves tab layout, filters and AI assignments. Restoring a workspace can reopen ports and run local startup scripts. SSH asks for authentication. Commands running before the restore are never replayed.
@@ -125,7 +125,7 @@ Windows용 시리얼·SSH 장비 개발 터미널입니다. 기본 화면은 한
 
 - **+**로 연결을 추가하고 왼쪽 **사이드바** 버튼으로 저장된 세션과 포트를 확인합니다.
 - 오른쪽 **도구**를 누르면 Windows 메뉴와 연결 설정, 화면 분할, 출력 검색, 로그, HEX, 송신 등 세션별 도구가 펼쳐집니다. 펼침 상태는 다음 실행 때도 유지됩니다.
-- **F11**을 누르면 탭 바까지 숨겨집니다. **Esc**로 돌아옵니다.
+- **F11**을 누르면 탭 바까지 숨겨집니다. 집중 모드에서는 창 맨 위의 가느다란 영역을 좌우 어디서든 드래그해 창을 옮길 수 있습니다. **Esc**로 돌아옵니다.
 
 ## 작업실 (v0.9.7)
 

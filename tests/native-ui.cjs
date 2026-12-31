@@ -112,6 +112,9 @@ async function freePort() {
           await grip.dblclick();
           await page.locator('#zen').click();
           assert.equal(await page.locator('.app-header').isVisible(), false);
+          const caption = await page.locator('.zen-drag').boundingBox();
+          assert.ok(caption && (await grip.boundingBox()).y >= caption.y + caption.height);
+          assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, 6)?.className), 'zen-drag');
           await page.keyboard.press('Escape');
           await page.locator('#notifications').click();
           await page.locator('#update-state').waitFor();

@@ -333,6 +333,18 @@ body.split .workspace:is([data-pane-count="3"],[data-pane-count="4"]) { grid-tem
 .pane-grip:is(:hover,:focus-visible,:active) { background: var(--accent); opacity: .8; }
 body.zen :is(.app-header,.sidebar,.workspace-bar,#ai-grip,#ai-panel,.session-toolbar) { display: none; }
 body.zen .app-body { height: 100vh; }
+/* Keep the system drag target outside xterm and the split-pane dividers. */
+.zen-drag { display: none; }
+:is(.native-frame,.electron-frame) body.zen .zen-drag {
+  display: grid; place-items: center; flex: 0 0 12px;
+  background: var(--terminal-bg); color: #fff; cursor: grab; user-select: none;
+}
+body.zen.on-home .zen-drag { background: var(--bar); color: var(--bar-ink); }
+.zen-drag::after {
+  content: ""; width: 42px; height: 3px; border-radius: 2px;
+  background: currentColor; opacity: .28;
+}
+.zen-drag:hover::after { opacity: .65; }
 body.detached { display: flex; flex-direction:column; }
 .pop-caption {height:30px;flex:none;background:var(--bar);display:flex;justify-content:center;align-items:center;padding:0 80px}
 body.detached .pop-caption .window-actions {display:flex}
@@ -465,7 +477,7 @@ body.minimal:has(.session-pane:not([hidden]) .recording) #tools-toggle::after {
 .window-actions button:active::before { filter: brightness(.8); }
 .native-frame :is(.workspace-bar,.app-header) { user-select: none; }
 .native-frame #tab-add { margin-right: 36px; }
-.electron-frame :is(.workspace-bar,.app-header) { app-region: drag; }
+.electron-frame :is(.workspace-bar,.app-header,.zen-drag) { app-region: drag; }
 .electron-frame :is(.workspace-bar,.app-header) :is(button,.tabs,.window-actions,select,input,label) { app-region: no-drag; }
 .electron-frame .app-header { padding-left: 78px; }
 .electron-frame body:not(.minimal) .window-actions { height: var(--tools-height); }

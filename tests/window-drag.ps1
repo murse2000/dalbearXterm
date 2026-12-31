@@ -42,6 +42,9 @@ try {
   [Windows.Forms.Cursor]::Position = $start
   Start-Sleep -Milliseconds 130
   if ([FrameProbe]::GetAncestor([FrameProbe]::WindowFromPoint($start),2) -ne $h) { throw 'Test window obscured' }
+  if ([Windows.Forms.Cursor]::Position -ne $start -or [Windows.Forms.Control]::MouseButtons -ne [Windows.Forms.MouseButtons]::None) {
+    throw 'Pointer moved or is in use. Drag test cancelled before mouse down.'
+  }
   [FrameProbe]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
   try {
     Start-Sleep -Milliseconds 200

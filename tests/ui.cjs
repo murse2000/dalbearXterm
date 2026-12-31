@@ -64,6 +64,15 @@ const { configureHome, assertRestoredHome, checkEditingAndReset } = require('./h
     await page.locator('.session-toolbar').getByRole('button', { name: '송신', exact: true }).click();
     await page.locator('.sendbar input').fill('DALBEAR_UI_SSH_OK'); await page.locator('.sendbar button').click();
     await page.waitForFunction(() => window.__received.includes('수신: DALBEAR_UI_SSH_OK'));
+    if (process.platform === 'win32') {
+      await page.locator('#zen').click();
+      const caption = page.locator('.zen-drag');
+      await caption.waitFor();
+      assert.equal(await caption.evaluate(el => getComputedStyle(el).getPropertyValue('app-region')), 'drag');
+      assert.notEqual(await page.locator('.xterm-screen').evaluate(el => getComputedStyle(el).getPropertyValue('app-region')), 'drag');
+      await page.keyboard.press('Escape');
+      await caption.waitFor({ state: 'hidden' });
+    }
     await page.locator('.session-toolbar').getByRole('button', { name: 'SFTP', exact: true }).click(); await page.waitForSelector('.file-name');
     assert.ok((await page.locator('#file-list').innerText()).includes('remote.txt'));
     await page.locator('#remote-path').fill('/missing');
